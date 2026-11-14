@@ -559,7 +559,7 @@ inline void ApplyHidSources()
 }
 }  // namespace DolphinWebWii
 
-// Called by WiimoteReal's scanner thread (patch 0068) to add this backend.
+// Called by WiimoteReal's scanner thread (patch 0091) to add this backend.
 std::unique_ptr<WiimoteReal::WiimoteScannerBackend> DolphinWeb_CreateWiimoteScanner()
 {
   return std::make_unique<DolphinWebWii::WebHidScanner>();

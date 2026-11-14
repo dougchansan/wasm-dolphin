@@ -20,8 +20,8 @@
     {
       "path": "core/upstream/dolphin_web_discio.cpp",
       "hashMode": "lf-normalized",
-      "size": 45648,
-      "sha256": "c7d4eea5c2dd7951a7b0b500ba226e92ebe5cadeca5f490b7059355823fc542b"
+      "size": 45941,
+      "sha256": "238d03c362287becfb294e36c271683051e3d7df098e8a1bd2da729d42c2c55f"
     },
     {
       "path": "core/upstream/dolphin_web_raster_profile.h",
@@ -38,14 +38,14 @@
     {
       "path": "core/upstream/dolphin_web_core.cpp",
       "hashMode": "lf-normalized",
-      "size": 45580,
-      "sha256": "6f3cb032272e20df47c5f425b83a7ae2fad7097e84339a2808b1447a65301fde"
+      "size": 46035,
+      "sha256": "ead258400e1d24fec4e2352f02893cde5ecd1fd155489babe6e3a504b8246012"
     },
     {
       "path": "src/app.js",
       "hashMode": "lf-normalized",
-      "size": 49392,
-      "sha256": "5fcc8482584f2f05166fc115970154a7d4c55bc5382031261e4833c9576e2469"
+      "size": 56501,
+      "sha256": "d48c5379db62fa6c27fce61fc7fe735cfa687f1a9f41972c7ce8018e0209e9c9"
     },
     {
       "path": "src/audio.js",
@@ -80,8 +80,8 @@
     {
       "path": "src/core-host.js",
       "hashMode": "lf-normalized",
-      "size": 66299,
-      "sha256": "9b1a444324208c869a293768762e11efc475f9e2ee8bf9ec719545a0b48a22dc"
+      "size": 67398,
+      "sha256": "503aaaeee70e9d566a434b1638e6d95d00a88f7f74cfd351521ca1ed8e4aa278"
     },
     {
       "path": "src/diagnostic-log-filter.js",
@@ -134,8 +134,8 @@
     {
       "path": "src/upstream-discio-worker.js",
       "hashMode": "lf-normalized",
-      "size": 619998,
-      "sha256": "b02c9fe30c5d88694098fe02b6c0594e9c6fb8ade2e1ed0d30804ea8f2af8164"
+      "size": 622440,
+      "sha256": "f39f4cb1a4147712fea0dda88ec3cd790482b013af24eff189fecf7d84f38bbe"
     },
     {
       "path": "src/wgpu-renderer-worker-probe.js",
@@ -158,14 +158,14 @@
     {
       "path": "src/upstream-worker-adapter.js",
       "hashMode": "lf-normalized",
-      "size": 42140,
-      "sha256": "32be0331183a885949f80b6a459122854462fe3c7fcdfc3fad03e77f44550122"
+      "size": 42853,
+      "sha256": "ef5ecaa129ce53a0c6e96b32e2ab47f5c271c56314a79245434eab9ef0e16977"
     },
     {
       "path": "src/upstream-worker-protocol.js",
       "hashMode": "lf-normalized",
-      "size": 5096,
-      "sha256": "fe2f47d4d78c5e7a3c9f9181ed290147401a0837682920db82c54c4180b89caf"
+      "size": 5112,
+      "sha256": "df4355602ec46a04bec746afe3b564070e8aa846d6bb351146d3168e33e01bd9"
     },
     {
       "path": "src/wgpu-pass-state-cache.js",
@@ -322,6 +322,24 @@
       "hashMode": "lf-normalized",
       "size": 14307,
       "sha256": "a7f221188aaa9dc307dd9518488c60f8c4ccf52a5cecf5c4dffbc33c218cdb2e"
+    },
+    {
+      "path": "core/upstream/dolphin_web_wiimote.h",
+      "hashMode": "lf-normalized",
+      "size": 22335,
+      "sha256": "18a62cf28f714aeba1e2259f1c0ae8f1145fc358cebfe3dfa775934870a34e46"
+    },
+    {
+      "path": "src/wii-input.js",
+      "hashMode": "lf-normalized",
+      "size": 11103,
+      "sha256": "84d2f0eb811814ac8f6eb1017946c78c6d37f592585ca33aeb3bb127e4e949b7"
+    },
+    {
+      "path": "src/wiimote-hid.js",
+      "hashMode": "lf-normalized",
+      "size": 6717,
+      "sha256": "3f160ad015b1b7acc3d2c637cb377e12bada93afb472a01247286e3c873cf5d8"
     }
   ],
   "memoryContract": {
@@ -531,7 +549,8 @@
       "validationFinalizeWgpuReplay",
       "validationReadCoreProgress",
       "validationReadJitCacheReadiness",
-      "validationSetCorePaused"
+      "validationSetCorePaused",
+      "wiimoteHid"
     ],
     "notificationFields": {
       "detachedOglFrame": [
