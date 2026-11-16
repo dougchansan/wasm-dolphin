@@ -1,27 +1,27 @@
 {
   "schemaVersion": 1,
   "abiVersion": 1,
-  "coreId": "sha256:d7395b3a94080f5b7d08a0522f59096007419d117b7b0eb868246429adee6f5c",
+  "coreId": "sha256:0d5cb0c6a31ed17fff32e85f98b50f965614648c4bf7049ff81d5d9942d17feb",
   "upstreamCommit": "e22551eae1c84a7e4d0b6a5c519ef4ed4ef69df1",
   "artifacts": [
     {
       "path": "cores/dolphin/dolphin-core-upstream.js",
       "hashMode": "lf-normalized",
       "size": 266970,
-      "sha256": "7c78f3fc2207daab059af3b15c230c23d11205584cf1dfe89c65f66996e18b99"
+      "sha256": "1c8fe8b1aac4adfc36ebc1887513e8275b2bf79f0df1595c2595c393c75171ce"
     },
     {
       "path": "cores/dolphin/dolphin-core-upstream.wasm",
-      "size": 15175335,
-      "sha256": "d7395b3a94080f5b7d08a0522f59096007419d117b7b0eb868246429adee6f5c"
+      "size": 12954438,
+      "sha256": "0d5cb0c6a31ed17fff32e85f98b50f965614648c4bf7049ff81d5d9942d17feb"
     }
   ],
   "contractSources": [
     {
       "path": "core/upstream/dolphin_web_discio.cpp",
       "hashMode": "lf-normalized",
-      "size": 45448,
-      "sha256": "2815c46b414ff4b67a58cd55d714e1b41f9b38984023e5a0dca29a71d2a4206b"
+      "size": 45648,
+      "sha256": "c7d4eea5c2dd7951a7b0b500ba226e92ebe5cadeca5f490b7059355823fc542b"
     },
     {
       "path": "core/upstream/dolphin_web_raster_profile.h",
@@ -38,14 +38,14 @@
     {
       "path": "core/upstream/dolphin_web_core.cpp",
       "hashMode": "lf-normalized",
-      "size": 44803,
-      "sha256": "0b7220487717ebed29695b031e8779c218771926e12ffe0c102675aba7ad803f"
+      "size": 45187,
+      "sha256": "e53b95674b054b1d93d106f5039f72c0ee25f14d71cad77bb4d27e2a71d18f68"
     },
     {
       "path": "src/app.js",
       "hashMode": "lf-normalized",
-      "size": 48794,
-      "sha256": "8e4386afc2eb4ca3a75c17aa7c5e4573edc05fe1310b45f84a86160b5775d402"
+      "size": 48795,
+      "sha256": "6345996ef43254b13869d4c879b96000d213d902fff4eb610266d3189d1ca37b"
     },
     {
       "path": "src/audio.js",
@@ -165,7 +165,7 @@
       "path": "src/upstream-worker-protocol.js",
       "hashMode": "lf-normalized",
       "size": 5096,
-      "sha256": "bedcdd1912ba1d19a6d75b785ed4cc689dfb502cd2c9754366cb14cbe6999f4b"
+      "sha256": "8e23dfcc7b45e963d847bda0874029b21f74a08c761235bd87347c1ee8f80b45"
     },
     {
       "path": "src/wgpu-pass-state-cache.js",
