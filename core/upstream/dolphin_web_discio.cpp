@@ -139,6 +139,7 @@ float s_presentation_scale = 0.5f;
 std::uint32_t s_frame_signal = 0;
 std::atomic<std::uint32_t> s_input_update_count{0};
 WebProfileClock::time_point s_last_xfb_profile_time{};
+bool s_xfb_decode_enabled = true;
 std::uint64_t s_last_xfb_interval_us = 0;
 std::uint64_t s_total_xfb_interval_us = 0;
 std::uint64_t s_max_xfb_interval_us = 0;
@@ -896,6 +897,11 @@ std::uint32_t* GetFrameSignalPtr()
   return &s_frame_signal;
 }
 
+void DolphinWeb_SetXfbDecodeEnabled(int enabled)
+{
+  s_xfb_decode_enabled = enabled != 0;
+}
+
 void DolphinWeb_OnXfb(const std::uint8_t* xfb, std::uint32_t width, std::uint32_t stride,
                       std::uint32_t height)
 {
@@ -917,8 +923,11 @@ void DolphinWeb_OnXfb(const std::uint8_t* xfb, std::uint32_t width, std::uint32_
 
   const int presentation_width = ScaledPresentationDimension(width);
   const int presentation_height = ScaledPresentationDimension(height);
-  DecodeXfbToPresentationBuffer(xfb, width, stride, height, presentation_width,
-                                 presentation_height);
+  if (s_xfb_decode_enabled)
+  {
+    DecodeXfbToPresentationBuffer(xfb, width, stride, height, presentation_width,
+                                   presentation_height);
+  }
   const auto decode_done = WebProfileClock::now();
   s_last_xfb_decode_us = ElapsedMicros(callback_start, decode_done);
   s_total_xfb_decode_us += s_last_xfb_decode_us;
@@ -927,7 +936,8 @@ void DolphinWeb_OnXfb(const std::uint8_t* xfb, std::uint32_t width, std::uint32_
 
   std::uint32_t hash = 2166136261u;
   std::uint32_t nonzero_samples = 0;
-  const std::size_t frame_bytes = static_cast<std::size_t>(stride) * height;
+  const std::size_t frame_bytes =
+      s_xfb_decode_enabled ? static_cast<std::size_t>(stride) * height : 0;
   const std::size_t sample_count = std::min<std::size_t>(frame_bytes / 4, 2048);
   const std::size_t sample_step =
       std::max<std::size_t>(4, ((frame_bytes / std::max<std::size_t>(1, sample_count)) / 4) * 4);
