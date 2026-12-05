@@ -1,61 +1,30 @@
 {
   "schemaVersion": 1,
-  "createdAt": "2026-09-11T23:43:55.389Z",
-  "coreId": "sha256:d7395b3a94080f5b7d08a0522f59096007419d117b7b0eb868246429adee6f5c",
+  "createdAt": "2026-11-16T20:13:31.582Z",
+  "coreId": "sha256:dffe0c0ce186e0d11eee1cbf7cfd27c5f131950728bc1e3793dcec9768957637",
   "repository": {
-    "commit": "1f2e571b2d07e6097aae08f5784a1ebc2b517067",
-    "status": "M cores/dolphin/dolphin-core-upstream.js\n M cores/dolphin/dolphin-core-upstream.wasm\n M provenance/dolphin-source.lock.json\n M provenance/dolphin-vendor-snapshot-v1.json\n M src/upstream-discio-worker.js\n?? patches/dolphin-wasm/snapshot/0066-jit-retry-deferred-blocks-and-apply-policy.patch\n?? patches/dolphin-wasm/snapshot/0067-cached-interpreter-static-exit-links.patch\n?? tests/cached-interpreter-static-exit-links.test.mjs\n?? tests/jit-deferred-compile.test.mjs\n?? tests/jit-fuse-status.test.mjs\n?? tests/jit-pause-timing.test.mjs\n?? tests/native/static-exit-links/build-cache.py\n?? tests/native/static-exit-links/build-callbacks.py\n?? tests/native/static-exit-links/build-gates.py\n?? tests/native/static-exit-links/build-helpers.py\n?? tests/native/static-exit-links/build-stats.py\n?? tests/native/static-exit-links/cache.template.cpp\n?? tests/native/static-exit-links/callback-declarations.inc\n?? tests/native/static-exit-links/callback-state.inc\n?? tests/native/static-exit-links/callback.template.cpp\n?? tests/native/static-exit-links/cases.json\n?? tests/native/static-exit-links/extract-base.py\n?? tests/native/static-exit-links/gate.template.cpp\n?? tests/native/static-exit-links/helper-state.inc\n?? tests/native/static-exit-links/helper.template.cpp\n?? tests/native/static-exit-links/run-header.py\n?? tests/native/static-exit-links/run.py\n?? tests/native/static-exit-links/stats.template.cpp\n?? tests/native/static-exit-links/test-header.cpp\n?? tests/native/static-exit-links/test-platform.h\n?? tests/native/static-exit-links/test_support.py",
-    "cleanTree": false,
-    "dirtyBuildOverride": [
-      "provenance/dolphin-source.lock.json",
-      "provenance/dolphin-vendor-snapshot-v1.json",
-      "src/upstream-discio-worker.js",
-      "patches/dolphin-wasm/snapshot/0066-jit-retry-deferred-blocks-and-apply-policy.patch",
-      "patches/dolphin-wasm/snapshot/0067-cached-interpreter-static-exit-links.patch",
-      "tests/cached-interpreter-static-exit-links.test.mjs",
-      "tests/jit-deferred-compile.test.mjs",
-      "tests/jit-fuse-status.test.mjs",
-      "tests/jit-pause-timing.test.mjs",
-      "tests/native/static-exit-links/build-cache.py",
-      "tests/native/static-exit-links/build-callbacks.py",
-      "tests/native/static-exit-links/build-gates.py",
-      "tests/native/static-exit-links/build-helpers.py",
-      "tests/native/static-exit-links/build-stats.py",
-      "tests/native/static-exit-links/cache.template.cpp",
-      "tests/native/static-exit-links/callback-declarations.inc",
-      "tests/native/static-exit-links/callback-state.inc",
-      "tests/native/static-exit-links/callback.template.cpp",
-      "tests/native/static-exit-links/cases.json",
-      "tests/native/static-exit-links/extract-base.py",
-      "tests/native/static-exit-links/gate.template.cpp",
-      "tests/native/static-exit-links/helper-state.inc",
-      "tests/native/static-exit-links/helper.template.cpp",
-      "tests/native/static-exit-links/run-header.py",
-      "tests/native/static-exit-links/run.py",
-      "tests/native/static-exit-links/stats.template.cpp",
-      "tests/native/static-exit-links/test-header.cpp",
-      "tests/native/static-exit-links/test-platform.h",
-      "tests/native/static-exit-links/test_support.py"
-    ]
+    "commit": "402cf13130e07c50e231d2b7b32547019a1549e9",
+    "status": "M cores/dolphin/dolphin-core-upstream.js\n M cores/dolphin/dolphin-core-upstream.wasm",
+    "cleanTree": true
   },
   "source": {
     "upstreamCommit": "e22551eae1c84a7e4d0b6a5c519ef4ed4ef69df1",
-    "patchSeriesSha256": "8e3a1b6101a233488aaedd1dbfc912dda4312423ea7ae44bf8d1df9bf8056d0f",
-    "vendorResultTree": "dd6f5548aa13de585ec9988130f98aa9d0ce1982",
-    "sourceLockSha256": "fe5ef1bd590bf0a2d334274880e0e85411ac50b966cb5235ae1de89b5629ff2c",
-    "vendorSnapshotSha256": "6d75bc3014904311b38bf2e3c8b284aaf8a8162294c85912ef01f1a54d82f668",
-    "localInputsSha256": "2864bb48e04d618f1c0ebdfafa75724f8619120df445cb45c615582968f90ace",
+    "patchSeriesSha256": "1268daf685186dd7940e5bc6a6a1993835f12dad26a7aebf5cd8dde093c70fe2",
+    "vendorResultTree": "0cd6845caf0ec32903e220df77e379a52b79a8fb",
+    "sourceLockSha256": "dd3a8ecf4b0821b7586ecc7fbb677cbcad8d0cff578a44a746def81d1adc818d",
+    "vendorSnapshotSha256": "21575fe6bd16bdef19b76d80861d32157e209e2ad7fda639c600e89664451f03",
+    "localInputsSha256": "1b018c2900a2a224a1fab31c55e31fbc26cf023c53336d0001978e70c8cdf17c",
     "localInputs": [
       {
         "path": "core/upstream/dolphin_web_core.cpp",
-        "size": 44803,
-        "sha256": "0b7220487717ebed29695b031e8779c218771926e12ffe0c102675aba7ad803f",
+        "size": 46573,
+        "sha256": "e53b95674b054b1d93d106f5039f72c0ee25f14d71cad77bb4d27e2a71d18f68",
         "hashMode": "lf-normalized"
       },
       {
         "path": "core/upstream/dolphin_web_discio.cpp",
-        "size": 46768,
-        "sha256": "2815c46b414ff4b67a58cd55d714e1b41f9b38984023e5a0dca29a71d2a4206b",
+        "size": 46978,
+        "sha256": "c7d4eea5c2dd7951a7b0b500ba226e92ebe5cadeca5f490b7059355823fc542b",
         "hashMode": "lf-normalized"
       },
       {
@@ -79,7 +48,7 @@
     ]
   },
   "toolchain": {
-    "lockSha256": "36112f1020e5c639b20510c09ba0b39063160b833eb8afc552bc9b450fe9bb77",
+    "lockSha256": "064e9f17a92b9c1667d77cb42054a3cdb5702fba68085b3944853de20dd3c7ba",
     "emscriptenVersion": "5.0.7",
     "emscriptenCompilerCommit": "263db4cffa6f9fc2ec514a70abac81362ea41849",
     "emsdkCommit": "bafd64c26bdaf10bd829163d1575b50b759a72d8",
@@ -92,8 +61,8 @@
     "cargoLockSha256": "1f9dbc6ae36abff7af42626c17fb899275bcd7e134d36ec24a78ef79c8c4ce78"
   },
   "configure": {
-    "buildDir": "G:\\wasm-dolphin\\.claude\\worktrees\\wasm-dolphin-mkwii-webgpu-64624f\\build\\dolphin-wasm",
-    "outputDir": "G:\\wasm-dolphin\\.claude\\worktrees\\wasm-dolphin-mkwii-webgpu-64624f\\cores\\dolphin",
+    "buildDir": "G:\\wasm-dolphin\\build\\dolphin-wasm",
+    "outputDir": "G:\\wasm-dolphin\\cores\\dolphin",
     "nagaLibrarySha256": "f3b436b94904bdcfcb78f32b6b0627ece116931930a62a4a403d06b39f8b2b34",
     "wasmMemoryPages": 24576,
     "fastBranchInline": "1",
@@ -104,9 +73,9 @@
     "cmakeArgs": [
       "C:\\Program Files\\CMake\\bin\\cmake.exe",
       "-S",
-      "G:\\wasm-dolphin\\.claude\\worktrees\\wasm-dolphin-mkwii-webgpu-64624f\\vendor\\dolphin",
+      "G:\\wasm-dolphin\\vendor\\dolphin",
       "-B",
-      "G:\\wasm-dolphin\\.claude\\worktrees\\wasm-dolphin-mkwii-webgpu-64624f\\build\\dolphin-wasm",
+      "G:\\wasm-dolphin\\build\\dolphin-wasm",
       "-GNinja",
       "-DCMAKE_MAKE_PROGRAM=C:\\Users\\douglaswhittingham\\AppData\\Local\\Programs\\Python\\Python312\\Scripts\\ninja.exe",
       "-DCMAKE_BUILD_TYPE=Release",
@@ -148,29 +117,31 @@
       "-DCMAKE_CXX_FLAGS:STRING=-O3 -pthread -msimd128 -flto -DXXH_VECTOR=0 -DDOLPHIN_WEB_HOT_COUNTERS=0 -DDOLPHIN_WEB_INLINE_FAST_BRANCH=1 -DDOLPHIN_WEB_FALLBACK_MAP_DIAGNOSTICS=0 -DDOLPHIN_WEB_FALLBACK_MAP_BITS=16 -DDOLPHIN_WEB_DIRECT_WASM_BLOCK_DISPATCH=0",
       "-DCMAKE_C_FLAGS_DEBUG:STRING=-O0 -fno-lto",
       "-DCMAKE_CXX_FLAGS_DEBUG:STRING=-O0 -fno-lto",
-      "-DDOLPHIN_WASM_NAGA_WGSL_LIB=G:\\wasm-dolphin\\.claude\\worktrees\\wasm-dolphin-mkwii-webgpu-64624f\\tools\\naga-spirv-wgsl\\target\\wasm32-unknown-emscripten\\release\\libnaga_spirv_wgsl.a",
-      "-DDOLPHIN_WASM_JIT_CACHE_PRE_JS=G:\\wasm-dolphin\\.claude\\worktrees\\wasm-dolphin-mkwii-webgpu-64624f\\tools\\jit-cache-prejs.js",
+      "-DDOLPHIN_WASM_NAGA_WGSL_LIB=G:\\wasm-dolphin\\tools\\naga-spirv-wgsl\\target\\wasm32-unknown-emscripten\\release\\libnaga_spirv_wgsl.a",
+      "-DDOLPHIN_WASM_JIT_CACHE_PRE_JS=G:\\wasm-dolphin\\tools\\jit-cache-prejs.js",
       "-DDOLPHIN_WASM_MEMORY_PAGES=24576",
-      "-DDOLPHIN_WASM_PROJECT_ROOT=G:/wasm-dolphin/.claude/worktrees/wasm-dolphin-mkwii-webgpu-64624f",
-      "-DDOLPHIN_WASM_BRIDGE_SOURCE=G:\\wasm-dolphin\\.claude\\worktrees\\wasm-dolphin-mkwii-webgpu-64624f\\core\\upstream\\dolphin_web_discio.cpp",
-      "-DDOLPHIN_WASM_SHARED_SOURCE_DIR=G:\\wasm-dolphin\\.claude\\worktrees\\wasm-dolphin-mkwii-webgpu-64624f\\core\\upstream",
-      "-DDOLPHIN_WASM_OUTPUT_DIR=G:\\wasm-dolphin\\.claude\\worktrees\\wasm-dolphin-mkwii-webgpu-64624f\\cores\\dolphin",
-      "-DDOLPHIN_WASM_CORE_SOURCE=G:\\wasm-dolphin\\.claude\\worktrees\\wasm-dolphin-mkwii-webgpu-64624f\\core\\upstream\\dolphin_web_core.cpp",
-      "-DDOLPHIN_WASM_OUTPUT_DIR=G:\\wasm-dolphin\\.claude\\worktrees\\wasm-dolphin-mkwii-webgpu-64624f\\cores\\dolphin"
+      "-DDOLPHIN_WASM_PROJECT_ROOT=G:/wasm-dolphin",
+      "-DDOLPHIN_WASM_PROFILING_FUNCS=ON",
+      "-DCMAKE_EXE_LINKER_FLAGS:STRING=--profiling-funcs",
+      "-DDOLPHIN_WASM_BRIDGE_SOURCE=G:\\wasm-dolphin\\core\\upstream\\dolphin_web_discio.cpp",
+      "-DDOLPHIN_WASM_SHARED_SOURCE_DIR=G:\\wasm-dolphin\\core\\upstream",
+      "-DDOLPHIN_WASM_OUTPUT_DIR=G:\\wasm-dolphin\\cores\\dolphin",
+      "-DDOLPHIN_WASM_CORE_SOURCE=G:\\wasm-dolphin\\core\\upstream\\dolphin_web_core.cpp",
+      "-DDOLPHIN_WASM_OUTPUT_DIR=G:\\wasm-dolphin\\cores\\dolphin"
     ],
-    "cmakeCacheSha256": "28186f1e9053c23038f2600cb110177abbd87cc0785685a83786b6e9873a406a"
+    "cmakeCacheSha256": "55b650cf43322dcc1cabba4026413533d8f42194aebaa21ad97d1b6c7cafc067"
   },
   "artifacts": {
     "js": {
-      "path": "G:\\wasm-dolphin\\.claude\\worktrees\\wasm-dolphin-mkwii-webgpu-64624f\\cores\\dolphin\\dolphin-core-upstream.js",
+      "path": "G:\\wasm-dolphin\\cores\\dolphin\\dolphin-core-upstream.js",
       "size": 266972,
-      "sha256": "7c78f3fc2207daab059af3b15c230c23d11205584cf1dfe89c65f66996e18b99",
+      "sha256": "46e9ef5a6f9130c473f1af9c1ce63dc699fbbbc327e01b17abbce2a4a7b61790",
       "hashMode": "lf-normalized"
     },
     "wasm": {
-      "path": "G:\\wasm-dolphin\\.claude\\worktrees\\wasm-dolphin-mkwii-webgpu-64624f\\cores\\dolphin\\dolphin-core-upstream.wasm",
-      "size": 15175335,
-      "sha256": "d7395b3a94080f5b7d08a0522f59096007419d117b7b0eb868246429adee6f5c",
+      "path": "G:\\wasm-dolphin\\cores\\dolphin\\dolphin-core-upstream.wasm",
+      "size": 15160219,
+      "sha256": "dffe0c0ce186e0d11eee1cbf7cfd27c5f131950728bc1e3793dcec9768957637",
       "hashMode": "raw"
     },
     "wasmSections": [
@@ -187,7 +158,7 @@
       {
         "id": 3,
         "size": 12445,
-        "sha256": "bba25739e0f224d1ed1d08bbae499174b14f5d27e84ab100b44ea5ab11d05544"
+        "sha256": "791decb912cbc6aea7bf2d7e306aa426715d92e4f44ec7ef2f379e41b7f89bb9"
       },
       {
         "id": 4,
@@ -197,12 +168,12 @@
       {
         "id": 6,
         "size": 49,
-        "sha256": "67925c36629c620f56b3528f8a46899f0dee296f4c6ded932f97b924a7bc2391"
+        "sha256": "db61ddb0ecf60ff8aedf6ea1d0065e96d0f5fd0eee3607050a049904af30fa0d"
       },
       {
         "id": 7,
         "size": 1069,
-        "sha256": "30ed0ced306c4afd559b8e2e2bdb76fca24a002120cebdf96d2d4fc7a65e996f"
+        "sha256": "9465b0542913914eb461825ea435e4c480e385e7e313830cf314ae7959d46716"
       },
       {
         "id": 8,
@@ -212,7 +183,7 @@
       {
         "id": 9,
         "size": 22553,
-        "sha256": "1de41298c7a7b55ec3fa207b9f999e95ca309dae1baa296669355a630836b165"
+        "sha256": "962276a0e85393bcc982ca7b078153889b5264a97625e52a823fe3429956e543"
       },
       {
         "id": 12,
@@ -221,18 +192,18 @@
       },
       {
         "id": 10,
-        "size": 10464029,
-        "sha256": "073c7caffd5446828e20f546ef30998f8ccf5ebf08607a3ca00a0991455afa2c"
+        "size": 10464152,
+        "sha256": "4856fc52d9e5a8f15f7f59a58522322832c582e9ae85a667838afe2f16fe885e"
       },
       {
         "id": 11,
-        "size": 2464942,
-        "sha256": "2e5b4f24410ea782d91824af96a8374090e39119c68cee976f1de08ce0950ea9"
+        "size": 2449694,
+        "sha256": "295f675778dd56204ba113ebaf96aaa5958000e30d637607c1cafe7c32db05c2"
       },
       {
         "id": 0,
-        "size": 2205767,
-        "sha256": "8e39498e5d7ee57d2b0bb3a1cccba40a893bd4cf0921e08b56d58daff96ea776"
+        "size": 2205776,
+        "sha256": "3d8ca2750c72399373ae622dad294b92b355e6deb004ef2441bb05c1aabad335"
       }
     ]
   }

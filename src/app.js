@@ -678,8 +678,8 @@ function wireAspectSelect() {
   const apply = (value) => {
     const [w, h] = String(value).split(":");
     const root = document.documentElement;
-    root.style.setProperty("--aspect-w", String(Number(w) || 4));
-    root.style.setProperty("--aspect-h", String(Number(h) || 3));
+    root.style.setProperty("--aspect-w", String(Number(w) || 16));
+    root.style.setProperty("--aspect-h", String(Number(h) || 9));
   };
   let saved = null;
   try { saved = localStorage.getItem("wasmDolphinAspect"); } catch {}

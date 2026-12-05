@@ -1,0 +1,29 @@
+diff --git a/Source/Core/VideoCommon/VideoBackendBase.cpp b/Source/Core/VideoCommon/VideoBackendBase.cpp
+--- a/Source/Core/VideoCommon/VideoBackendBase.cpp
++++ b/Source/Core/VideoCommon/VideoBackendBase.cpp
+@@ -78,6 +78,10 @@ VideoBackendBase* g_video_backend = nullptr;
+ 
+ #ifdef __EMSCRIPTEN__
+ extern "C" void DolphinWeb_OnXfb(const u8* xfb, u32 width, u32 stride, u32 height);
++extern "C" void DolphinWeb_SetXfbDecodeEnabled(int enabled);
++extern "C" u32 DolphinWeb_GetCachedInterpreterDisableMask();
++// DISABLE mask bit that restores the WebGPU XFB decode (bisection kill switch).
++constexpr u32 DOLPHIN_WEB_DISABLE_WGPU_XFB_DECODE_SKIP = 1u << 28;
+ extern "C" void DolphinWeb_RecordVideoOutputProfile(u32 sync_us, u32 publish_us, u32 total_us);
+ extern "C" int DolphinWeb_UseWorkerOwnedWebGL();
+ #endif
+@@ -123,6 +127,14 @@ void VideoBackendBase::Video_OutputXFB(u32 xfb_addr, u32 fb_width, u32 fb_stride
+     if (DolphinWeb_UseWorkerOwnedWebGL() != 0)
+       return;
+ 
++    // The WebGPU backend presents from its own GPU output, and its XFB copy to
++    // guest RAM is not read back, so decoding the RAM XFB on the CPU thread
++    // (the emulation bottleneck) produces an all-zero frame nobody shows. Keep
++    // the frame counter/signal, skip the decode.
++    DolphinWeb_SetXfbDecodeEnabled(
++        g_video_backend->GetConfigName() != "WebGPU" ||
++        (DolphinWeb_GetCachedInterpreterDisableMask() & DOLPHIN_WEB_DISABLE_WGPU_XFB_DECODE_SKIP) != 0);
++
+     if (fb_width != 0 && fb_height != 0 && fb_stride >= fb_width * 2)
+     {
+       const size_t xfb_size = static_cast<size_t>(fb_stride) * (fb_height - 1) +
