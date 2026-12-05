@@ -44,8 +44,8 @@
     {
       "path": "src/app.js",
       "hashMode": "lf-normalized",
-      "size": 48795,
-      "sha256": "6345996ef43254b13869d4c879b96000d213d902fff4eb610266d3189d1ca37b"
+      "size": 49006,
+      "sha256": "459e0d31f33707cb0be101a0d2885df742cfb33c02892aae5f3361e46c0a019e"
     },
     {
       "path": "src/audio.js",
@@ -550,5 +550,26 @@
     "Two independent builds matched the baked JS, WASM, code, and data identities; gameplay validation remains machine- and scene-specific.",
     "Legacy patches 0001-0009 are research history and are deliberately excluded from the active source lock.",
     "The true hardware WebGPU renderer remains experimental and GPU-dependent despite fixed-battle validation on one AMD GPU."
-  ]
+  ],
+  "runtimeContract": {
+    "requiredRuntimeMethods": [
+      "FS",
+      "HEAPU8",
+      "PThread",
+      "UTF8ToString",
+      "ccall",
+      "cwrap"
+    ],
+    "filesystemRegistry": [
+      "MEMFS"
+    ],
+    "filesystems": [
+      {
+        "name": "WORKERFS",
+        "via": [
+          "Module"
+        ]
+      }
+    ]
+  }
 }
