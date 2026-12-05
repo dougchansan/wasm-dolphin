@@ -1,0 +1,31 @@
+diff --git a/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp b/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp
+index d3b1815c63..e9e3f41c8f 100644
+--- a/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp
++++ b/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp
+@@ -7945,6 +7945,26 @@ void CachedInterpreter::ExecuteOneBlock([[maybe_unused]] bool allow_redispatch)
+     const auto callback = *reinterpret_cast<const AnyCallback*>(normal_entry);
+     const u8* payload = normal_entry + sizeof(callback);
+     // Direct dispatch to the most commonly used callbacks for better performance
++#ifdef __EMSCRIPTEN__
++    // Compiled blocks and block ends are the two most frequent callbacks (about
++    // half of all callback runs in a Wii race), so test them before the
++    // per-instruction chain instead of after it.
++    if (callback == AnyCallbackCast(RunWasmBlock))
++    {
++      if (const auto distance =
++              RunWasmBlock(ppc_state, *reinterpret_cast<const WasmBlockOperands*>(payload)))
++      {
++        normal_entry += distance;
++        continue;
++      }
++      break;
++    }
++    if (callback == AnyCallbackCast(EndBlock<false>))
++    {
++      EndBlock<false>(ppc_state, *reinterpret_cast<const EndBlockOperands<false>*>(payload));
++      break;
++    }
++#endif
+     if (callback == AnyCallbackCast(Interpret<false>)) [[likely]]
+     {
+       Interpret<false>(ppc_state, *reinterpret_cast<const InterpretOperands*>(payload));
