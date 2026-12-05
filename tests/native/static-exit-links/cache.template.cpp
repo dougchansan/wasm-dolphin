@@ -102,6 +102,9 @@ public:
   CachedInterpreterBlockCache& m_block_cache;
   JitBaseBlockCache* GetBlockCache() { return &m_block_cache; }
   void ClearCache(); void FreeRanges(); void ResetFreeMemoryRanges();
+  // Pooled tier-up batching state is dropped by ClearCache (patch 0069).
+  static inline int reset_wasm_batches_calls = 0;
+  static void ResetWasmBatches() { ++reset_wasm_batches_calls; }
   struct Ranges { std::vector<std::pair<u8*, u8*>> ranges; void clear() { ranges.clear(); } void insert(u8* from, u8* to) { ranges.emplace_back(from, to); } } m_free_ranges;
   u8* region = nullptr; std::size_t region_size = 0;
   void ClearCodeSpace() { if (region) std::memset(region, 0, region_size); SetCodePtr(region, region + region_size); }
@@ -229,7 +232,9 @@ int main()
     Fixture f; int state = 0; auto d = L::Fallthrough(0x2000);
     const auto epoch = f.cache.StaticLinkEpoch(); L::Scope context(&f.cache, &state, epoch, 2); L::Publish(&state, &d);
     s_deferred_wasm_queues[&f.emitter].Defer(0x2000, 2, f.storage.data());
+    const int batch_resets = CachedInterpreter::reset_wasm_batches_calls;
     f.emitter.ClearCache();
+    require(CachedInterpreter::reset_wasm_batches_calls == batch_resets + 1, "full clear drops pooled tier-up batching state");
     require(f.cache.StaticLinkEpoch() >= epoch + 2, "full clear/reset must advance even with zero live blocks");
     require(!s_deferred_wasm_queues.contains(&f.emitter) && f.cache.GetRangesToFree().empty(), "full clear purges deferred queue/ranges");
     require(context.Resolve(&f.cache, &state, f.cache.StaticLinkEpoch(), 2, 0x2000).decision == L::Decision::EpochMismatch, "full storage reset invalidates source context");

@@ -2,6 +2,11 @@
 #define DOLPHIN_WEB_DIRECT_WASM_BLOCK_INLINE
 #define DOLPHIN_WEB_HOT_COUNT(...) ((void)0)
 u32 s_wasm_block_run_count = 0;
+// Pooled tier-up batching state read/written by RunWasmBlock (patch 0069).
+u32 s_wasm_batch_slot = 0;
+constexpr u32 WASM_BATCH_HIT_THRESHOLD = 200;
+std::unordered_map<s32, std::vector<u8>> s_wasm_block_bodies;
+std::vector<std::pair<u8*, s32>> s_wasm_batch_pending;
 std::function<int(s32, PowerPC::PowerPCState&)> wasm_call;
 int NativeWasmInvoke(s32 handle, PowerPC::PowerPCState& state) { return wasm_call(handle, state); }
 
@@ -95,6 +100,8 @@ int main()
       const auto old_size = BaselineInterpreter::RunWasmBlock(baseline, old_op);
       const auto new_size = CachedInterpreter::RunWasmBlock(candidate, new_op);
       require(baseline == candidate && s_wasm_block_run_count == before_runs + 2, "WASM body/accounting counters preserved");
+      require(new_op.hits == 1 && s_wasm_batch_slot == new_op.batch_slot && s_wasm_batch_pending.empty(),
+              "batching counts the run and publishes the slot without queueing a cold block");
       if (halted || ending) require(old_size == 0 && new_size == 0, "ending callback distance");
       else require(old_size == sizeof(CachedInterpreter::AnyCallback) + sizeof(old_op) && new_size == sizeof(CachedInterpreter::AnyCallback) + sizeof(new_op), "prefix advances by its own actual operand layout");
       const auto result = scope.Resolve(&f.cache, &candidate, epoch, 2, candidate.pc);
