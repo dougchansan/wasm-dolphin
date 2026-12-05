@@ -25,7 +25,7 @@
       "commit": "01e0577914a75a2569c846778c2f93aa8e6feddd"
     }
   },
-  "patchSeriesSha256": "a14119d4064a02a25859d64a098976917e292b72b57638d6bf67a38fe19c2f9f",
+  "patchSeriesSha256": "c5ca906dc6ec9acb7cc9d1f7b7b4f29953636eb9fed346a8eef852ff68f60ba3",
   "patches": [
     {
       "order": 1,
@@ -573,6 +573,14 @@
     },
     {
       "order": 69,
+      "cwd": ".",
+      "hashMode": "lf-normalized",
+      "path": "patches/dolphin-wasm/snapshot/0072-jit-branch-hints-for-guest-memory-fast-paths.patch",
+      "size": 2959,
+      "sha256": "0f65e26ce19a19f34be1fe2f13884b4a6a003d66c2fb142d281a156db7e27cc9"
+    },
+    {
+      "order": 70,
       "cwd": "Externals/SFML/SFML",
       "hashMode": "lf-normalized",
       "path": "patches/dolphin-wasm/submodules/0001-sfml-emscripten-config.patch",
@@ -580,7 +588,7 @@
       "sha256": "f82197a21fe982ad83f6ee7bbf5a03839b1cebd4d64da3eab11263842bf61d89"
     },
     {
-      "order": 70,
+      "order": 71,
       "cwd": "Externals/xxhash/xxHash",
       "hashMode": "lf-normalized",
       "path": "patches/dolphin-wasm/submodules/0002-xxhash-wasm-simd-scalar.patch",
