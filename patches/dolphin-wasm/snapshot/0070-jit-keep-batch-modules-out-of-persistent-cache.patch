@@ -1,0 +1,35 @@
+diff --git a/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp b/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp
+index 64fe05f802..d3b1815c63 100644
+--- a/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp
++++ b/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp
+@@ -7703,7 +7703,7 @@ std::vector<u8> BuildWasmCachedInterpreterBlockBody(std::span<const PPCAnalyst::
+   return body;
+ }
+ 
+-int CompileWasmCachedInterpreterBlockForTest(const std::vector<u8>& bytes)
++int CompileWasmCachedInterpreterBlockForTest(const std::vector<u8>& bytes, bool cacheable = true)
+ {
+   const auto read_u32_index = static_cast<int>(
+       reinterpret_cast<std::uintptr_t>(&DolphinWeb_CachedInterpreterReadU32));
+@@ -7743,7 +7743,11 @@ int CompileWasmCachedInterpreterBlockForTest(const std::vector<u8>& bytes)
+       reinterpret_cast<std::uintptr_t>(&DolphinWeb_CachedInterpreterFastMeleeStatusCall));
+   const auto fast_melee_service_poll_call_index = static_cast<int>(
+       reinterpret_cast<std::uintptr_t>(&DolphinWeb_CachedInterpreterFastMeleeServicePollCall));
+-  const auto cache_key = DolphinWeb_MakeWasmBlockCacheKey(bytes);
++  // Batch modules bake a session-specific mix of blocks, so they almost never
++  // hit again; an empty key keeps them out of the persistent JIT cache.
++  auto cache_key = DolphinWeb_MakeWasmBlockCacheKey(bytes);
++  if (!cacheable)
++    cache_key[0] = '\0';
+   return DolphinWeb_CachedInterpreterCompileWasmBlock(
+       bytes.data(), static_cast<int>(bytes.size()), cache_key.data(), read_u32_index,
+       write_u32_index, read_u8_index, write_u8_index, read_u16_index, write_u16_index, lfs_index,
+@@ -10839,7 +10843,7 @@ void CachedInterpreter::MaybeBuildWasmBatch()
+   body.push_back(0x0b);
+ 
+   const std::vector<u8> bytes = WrapWasmBlockModule(body);
+-  const int handle = CompileWasmCachedInterpreterBlockForTest(bytes);
++  const int handle = CompileWasmCachedInterpreterBlockForTest(bytes, false);
+   if (handle <= 0)
+   {
+     s_wasm_batch_fail_count.fetch_add(1, std::memory_order_relaxed);
