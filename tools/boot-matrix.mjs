@@ -71,6 +71,9 @@ const browser = await chromium.launch({
     "--autoplay-policy=no-user-gesture-required",
     "--enable-webgl",
     "--enable-unsafe-webgpu",
+    // BROWSER_ARGS appends space-separated Chromium flags (same contract as
+    // menu-progress-validate.mjs), so perf-ab can A/B a browser flag.
+    ...String(process.env.BROWSER_ARGS || "").split(/\s+/).filter(Boolean),
   ],
 }).catch(async (error) => {
   console.warn(`[boot-matrix] chrome channel failed (${error.message}); using bundled chromium`);

@@ -1,0 +1,336 @@
+diff --git a/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp b/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp
+index be158643a9..64fe05f802 100644
+--- a/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp
++++ b/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp
+@@ -276,6 +276,9 @@ constexpr u32 DOLPHIN_WEB_DISABLE_BLOCK_MERGE = 1u << 17; // §28bx adjacent-blo
+ constexpr u32 DOLPHIN_WEB_DISABLE_REGALLOC    = 1u << 20; // §28by GPR regalloc / dead-store-skip (default-off)
+ constexpr u32 DOLPHIN_WEB_DISABLE_SHORT_PREFIX = 1u << 21; // §28ca lower JIT min-prefix 4→2 (default-off)
+ constexpr u32 DOLPHIN_WEB_DISABLE_COMPILE_THROTTLE = 1u << 22; // §28ce cap JIT compiles/slice (default-off)
++// Pooled tier-up: warm JIT blocks are re-emitted into shared batch functions
++// so V8's per-function tier-up budget is pooled and they reach TurboFan sooner.
++constexpr u32 DOLPHIN_WEB_DISABLE_WASM_BATCH = 1u << 26;
+ // §28cz fastmem bounds-check HOIST. ENABLE polarity (NOT a disable bit): the
+ // per-block range-check hoist is emitted ONLY when this bit is SET. Default
+ // mask 0 → feature OFF → byte-identical codegen to today. ?fastmemhoist=1 opts
+@@ -305,6 +308,23 @@ u32 s_wasm_block_compile_count = 0;
+ u32 s_wasm_block_merge_count = 0; // §28bx adjacent-block merges performed
+ u32 s_wasm_regalloc_dead_store_skip_count = 0; // §28by GPR dead-store skips (per emit, sum across blocks)
+ u32 s_wasm_block_run_count = 0;
++// Pooled tier-up batching state (CPU thread only). A block that has run
++// WASM_BATCH_HIT_THRESHOLD times is queued; queued bodies are re-emitted, up
++// to WASM_BATCH_MAX at a time, into one function that dispatches on
++// s_wasm_batch_slot with br_table. V8 charges its tier-up budget per function,
++// so pooling warm blocks gets them to optimized code far sooner.
++constexpr u32 WASM_BATCH_HIT_THRESHOLD = 200;
++constexpr std::size_t WASM_BATCH_MAX = 64;
++constexpr std::size_t WASM_BATCH_MIN = 16;
++constexpr u32 WASM_BATCH_MAX_WAIT_SLICES = 2000;
++constexpr std::size_t WASM_BATCH_BODY_CAP = 1u << 15;  // ~1 KiB each: bounds memory
++u32 s_wasm_batch_slot = 0;
++std::unordered_map<s32, std::vector<u8>> s_wasm_block_bodies;
++std::vector<std::pair<u8*, s32>> s_wasm_batch_pending;  // (operands, original handle)
++u32 s_wasm_batch_wait_slices = 0;
++std::atomic<u32> s_wasm_batch_count{0};
++std::atomic<u32> s_wasm_batched_block_count{0};
++std::atomic<u32> s_wasm_batch_fail_count{0};
+ u32 s_wasm_block_reject_log_count = 0;
+ u32 s_wasm_block_attempt_count = 0;
+ u32 s_wasm_block_compile_fail_count = 0;
+@@ -7446,6 +7466,64 @@ void AnalyzeFastmemHoistPlan(const std::span<const PPCAnalyst::CodeOp> ops)
+   flush_group();
+ }
+ 
++// Pulls the single function body's instruction stream (locals header and the
++// final `end` stripped) out of a block module built by WrapWasmBlockModule.
++// Returns false for anything that does not have exactly that shape.
++bool ExtractWasmBlockInstructions(std::span<const u8> bytes, std::vector<u8>* out)
++{
++  auto read_leb = [&](std::size_t& pos, u32* value) {
++    u32 result = 0;
++    for (u32 shift = 0; shift < 35; shift += 7)
++    {
++      if (pos >= bytes.size())
++        return false;
++      const u8 byte = bytes[pos++];
++      result |= static_cast<u32>(byte & 0x7f) << shift;
++      if ((byte & 0x80) == 0)
++      {
++        *value = result;
++        return true;
++      }
++    }
++    return false;
++  };
++  std::size_t pos = 8;
++  while (pos < bytes.size())
++  {
++    const u8 id = bytes[pos++];
++    u32 size = 0;
++    if (!read_leb(pos, &size) || pos + size > bytes.size())
++      return false;
++    if (id != 10)
++    {
++      pos += size;
++      continue;
++    }
++    u32 count = 0, body_size = 0;
++    if (!read_leb(pos, &count) || count != 1 || !read_leb(pos, &body_size) ||
++        pos + body_size > bytes.size() || body_size < 14)
++      return false;
++    const u8* body = bytes.data() + pos;
++    std::size_t prefix;
++    if (body[0] == 0x05)
++      prefix = 11;
++    else if (body[0] == 0x06)
++      prefix = 13;
++    else
++      return false;
++    if (body[body_size - 1] != 0x0b)
++      return false;
++    out->assign(body + prefix, body + body_size - 1);
++    return true;
++  }
++  return false;
++}
++std::vector<u8> WrapWasmBlockModule(const std::vector<u8>& body);
++std::vector<u8> BuildWasmCachedInterpreterBlockBody(std::span<const PPCAnalyst::CodeOp> ops,
++                                                    const WasmStateLayout& layout, u32 next_pc,
++                                                    bool write_npc, bool allow_interpret_fallback,
++                                                    bool record_emit_failure);
++
+ std::vector<u8> BuildWasmCachedInterpreterBlock(std::span<const PPCAnalyst::CodeOp> ops,
+                                                 const WasmStateLayout& layout, u32 next_pc,
+                                                 bool write_npc,
+@@ -7454,6 +7532,16 @@ std::vector<u8> BuildWasmCachedInterpreterBlock(std::span<const PPCAnalyst::Code
+ {
+   AnalyzeFastmemHoistability(ops);
+   AnalyzeFastmemHoistPlan(ops);  // §28cz build the hoist plan (no-op unless enable bit set)
++  std::vector<u8> body = BuildWasmCachedInterpreterBlockBody(ops, layout, next_pc, write_npc,
++                                                              allow_interpret_fallback,
++                                                              record_emit_failure);
++  if (body.empty())
++    return {};
++  return WrapWasmBlockModule(body);
++}
++
++std::vector<u8> WrapWasmBlockModule(const std::vector<u8>& body)
++{
+   std::vector<u8> bytes = {0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00};
+ 
+   std::vector<u8> types;
+@@ -7511,6 +7599,20 @@ std::vector<u8> BuildWasmCachedInterpreterBlock(std::span<const PPCAnalyst::Code
+   EmitU32Leb(exports, WASM_IMPORT_FAST_MELEE_SERVICE_POLL_CALL_INDEX + 1);
+   EmitSection(bytes, 7, exports);
+ 
++  std::vector<u8> code;
++  code.push_back(0x01);
++  EmitU32Leb(code, static_cast<u32>(body.size()));
++  code.insert(code.end(), body.begin(), body.end());
++  EmitSection(bytes, 10, code);
++  return bytes;
++}
++
++std::vector<u8> BuildWasmCachedInterpreterBlockBody(std::span<const PPCAnalyst::CodeOp> ops,
++                                                    const WasmStateLayout& layout, u32 next_pc,
++                                                    bool write_npc, bool allow_interpret_fallback,
++                                                    bool record_emit_failure)
++{
++
+   // §28by — `0x01, 0x7f` group adds a 4th i32 local at index 7 (regalloc
+   // scratch). §28cx C1 — appended `0x20, 0x7f` group adds 32 i32 locals at
+   // indices 8..39 (WASM_GPR_LOCAL_BASE + GPR index), one per PowerPC GPR.
+@@ -7595,16 +7697,10 @@ std::vector<u8> BuildWasmCachedInterpreterBlock(std::span<const PPCAnalyst::Code
+   EmitI32Const(body, 0);
+   body.push_back(0x0b);
+ 
+-  std::vector<u8> code;
+-  code.push_back(0x01);
+-  EmitU32Leb(code, static_cast<u32>(body.size()));
+-  code.insert(code.end(), body.begin(), body.end());
+-  EmitSection(bytes, 10, code);
+-
+   s_gpr_rc.active = false;  // §28cx C1: cache state is per-block; clear on exit
+   s_fmh_plan.active = false;  // §28cz: hoist plan is per-block; clear on exit
+   s_fmh_plan.ops.clear();
+-  return bytes;
++  return body;
+ }
+ 
+ int CompileWasmCachedInterpreterBlockForTest(const std::vector<u8>& bytes)
+@@ -8137,6 +8233,7 @@ void CachedInterpreter::Run()
+     }
+     // The compile budget has been replenished and no cached callback is active.
+     RetryDeferredWasmBlocks(*this);
++    MaybeBuildWasmBatch();
+     // Start new timing slice
+     // Metrics-off runs avoid all per-slice clocks. BeginSlice also resets
+     // the exclusive wait/work attribution for this one CoreTiming slice.
+@@ -10645,6 +10742,19 @@ DOLPHIN_WEB_DIRECT_WASM_BLOCK_INLINE s32 CachedInterpreter::RunWasmBlock(
+   using WasmBlockFunction = int (*)(int);
+ 
+   ++s_wasm_block_run_count;
++  s_wasm_batch_slot = operands.batch_slot;
++  if (operands.hits < WASM_BATCH_HIT_THRESHOLD)
++  {
++    // hits/batch_slot are mutable-in-place fields of the operands in code space
++    // (not const storage); see WasmBlockOperands.
++    auto& mutable_operands = const_cast<WasmBlockOperands&>(operands);
++    if (++mutable_operands.hits == WASM_BATCH_HIT_THRESHOLD &&
++        s_wasm_block_bodies.contains(operands.handle))
++    {
++      s_wasm_batch_pending.emplace_back(reinterpret_cast<u8*>(&mutable_operands),
++                                        operands.handle);
++    }
++  }
+   const int halted =
+       reinterpret_cast<WasmBlockFunction>(static_cast<std::uintptr_t>(operands.handle))(
+           static_cast<int>(reinterpret_cast<std::uintptr_t>(&ppc_state)));
+@@ -10665,6 +10775,97 @@ DOLPHIN_WEB_DIRECT_WASM_BLOCK_INLINE s32 CachedInterpreter::RunWasmBlock(
+   return sizeof(AnyCallback) + sizeof(operands);
+ }
+ 
++void CachedInterpreter::ResetWasmBatches()
++{
++  s_wasm_block_bodies.clear();
++  s_wasm_batch_pending.clear();
++  s_wasm_batch_wait_slices = 0;
++}
++
++void CachedInterpreter::MaybeBuildWasmBatch()
++{
++  if (s_wasm_batch_pending.empty())
++    return;
++  if (DolphinWebHelperDisabled(DOLPHIN_WEB_DISABLE_WASM_BATCH))
++  {
++    ResetWasmBatches();
++    return;
++  }
++  if (s_wasm_batch_pending.size() < WASM_BATCH_MIN &&
++      ++s_wasm_batch_wait_slices < WASM_BATCH_MAX_WAIT_SLICES)
++    return;
++  s_wasm_batch_wait_slices = 0;
++
++  // Keep only entries that still hold the block they were queued for: code
++  // space is recycled, so a stale pointer may now hold other code.
++  std::vector<std::pair<WasmBlockOperands*, const std::vector<u8>*>> members;
++  std::size_t consumed = 0;
++  for (; consumed < s_wasm_batch_pending.size() && members.size() < WASM_BATCH_MAX; ++consumed)
++  {
++    const auto [raw, handle] = s_wasm_batch_pending[consumed];
++    const auto callback = *reinterpret_cast<const AnyCallback*>(raw - sizeof(AnyCallback));
++    auto* const operands = reinterpret_cast<WasmBlockOperands*>(raw);
++    if (callback != AnyCallbackCast(RunWasmBlock) || operands->handle != handle)
++      continue;
++    const auto body = s_wasm_block_bodies.find(handle);
++    if (body == s_wasm_block_bodies.end())
++      continue;
++    members.emplace_back(operands, &body->second);
++  }
++  s_wasm_batch_pending.erase(s_wasm_batch_pending.begin(),
++                             s_wasm_batch_pending.begin() + consumed);
++  if (members.empty())
++    return;
++
++  // Locals: the superset of every block layout (incl. the fastmem-hoist flag).
++  std::vector<u8> body = {0x06, 0x03, 0x7f, 0x02, 0x7e, 0x01, 0x7c, 0x01, 0x7f, 0x20, 0x7f,
++                          0x01, 0x7f};
++  const u32 n = static_cast<u32>(members.size());
++  for (u32 i = 0; i < n; ++i)
++    body.insert(body.end(), {0x02, 0x40});  // block (empty)
++  EmitI32Const(body, static_cast<u32>(reinterpret_cast<std::uintptr_t>(&s_wasm_batch_slot)));
++  body.insert(body.end(), {0x28, 0x02, 0x00});  // i32.load
++  body.push_back(0x0e);                         // br_table
++  EmitU32Leb(body, n - 1);
++  for (u32 i = 0; i + 1 < n; ++i)
++    EmitU32Leb(body, i);
++  EmitU32Leb(body, n - 1);
++  for (const auto& member : members)
++  {
++    body.push_back(0x0b);  // end of the block whose label selects this body
++    body.insert(body.end(), member.second->begin(), member.second->end());
++    body.push_back(0x0f);  // return the body's result
++  }
++  body.push_back(0x0b);
++
++  const std::vector<u8> bytes = WrapWasmBlockModule(body);
++  const int handle = CompileWasmCachedInterpreterBlockForTest(bytes);
++  if (handle <= 0)
++  {
++    s_wasm_batch_fail_count.fetch_add(1, std::memory_order_relaxed);
++    // These blocks stay on their own modules; their bodies are no longer needed.
++    for (const auto& member : members)
++      s_wasm_block_bodies.erase(member.first->handle);
++    return;
++  }
++  for (u32 i = 0; i < n; ++i)
++  {
++    WasmBlockOperands* const operands = members[i].first;
++    s_wasm_block_bodies.erase(operands->handle);
++    operands->batch_slot = i;
++    operands->handle = handle;
++  }
++  const u32 batches = s_wasm_batch_count.fetch_add(1, std::memory_order_relaxed) + 1;
++  const u32 blocks = s_wasm_batched_block_count.fetch_add(n, std::memory_order_relaxed) + n;
++  if (batches <= 3 || batches % 50 == 0)
++  {
++    EM_ASM({ console.log("[wasm-batch] batches=" + $0 + " blocks=" + $1 + " last=" + $2 +
++                         " bytes=" + $3 + " fails=" + $4); },
++           batches, blocks, n, static_cast<int>(bytes.size()),
++           s_wasm_batch_fail_count.load(std::memory_order_relaxed));
++  }
++}
++
+ bool CachedInterpreter::TryWriteWasmBlock(u32 nextPC)
+ {
+   // §28ce burst smearing: when ENABLED (gate bit CLEARED), reject early if
+@@ -11084,6 +11285,17 @@ bool CachedInterpreter::TryWriteWasmBlock(u32 nextPC)
+   }
+ 
+   ++s_wasm_block_compile_count;
++  if (!DolphinWebHelperDisabled(DOLPHIN_WEB_DISABLE_WASM_BATCH))
++  {
++    // Bodies of blocks that were freed before warming up are never removed
++    // individually; start over at the cap so new blocks can still batch.
++    // Queued entries whose body is gone are skipped by MaybeBuildWasmBatch.
++    if (s_wasm_block_bodies.size() >= WASM_BATCH_BODY_CAP)
++      s_wasm_block_bodies.clear();
++    std::vector<u8> instructions;
++    if (ExtractWasmBlockInstructions(bytes, &instructions))
++      s_wasm_block_bodies.insert_or_assign(handle, std::move(instructions));
++  }
+   if (did_merge)
+     ++s_wasm_block_merge_count;
+   if (did_merge || compiled_entire_block || compiled_block_ends_with_branch)
+@@ -12665,6 +12877,7 @@ void CachedInterpreter::ClearCache()
+ #line 12477
+ #ifdef __EMSCRIPTEN__
+   s_deferred_wasm_queues.erase(this);
++  ResetWasmBatches();
+ #endif
+   m_block_cache.Clear();
+   m_block_cache.ClearRangesToFree();
+diff --git a/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.h b/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.h
+index 3b7577ab6b..b1e2cfcc91 100644
+--- a/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.h
++++ b/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.h
+@@ -88,6 +88,8 @@ private:
+ 
+ #ifdef __EMSCRIPTEN__
+   bool TryWriteWasmBlock(u32 nextPC);
++  static void MaybeBuildWasmBatch();
++  static void ResetWasmBatches();
+ #endif
+ 
+   struct StartProfiledBlockOperands;
+@@ -351,5 +353,11 @@ struct CachedInterpreter::WasmBlockOperands
+   StaticExitLinks::Descriptor links{};
+ #endif
+ #line 333
++  // Pooled-tier-up batching: run count until the block is queued, and its
++  // br_table slot once its body lives in a shared batch function. Both are
++  // written in place by RunWasmBlock/MaybeBuildWasmBatch (code space is
++  // writable), even though the dispatch loop passes the operands as const.
++  u32 hits = 0;
++  u32 batch_slot = 0;
+ };
+ #endif
