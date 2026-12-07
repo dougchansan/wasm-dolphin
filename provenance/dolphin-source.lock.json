@@ -25,7 +25,7 @@
       "commit": "01e0577914a75a2569c846778c2f93aa8e6feddd"
     }
   },
-  "patchSeriesSha256": "7d9595461e1f56dad51349a066d282cdd7b87a4388364292682128022582e287",
+  "patchSeriesSha256": "d4e385531ff4e7cc9893b2c2ed0a9d6aea518f657c37c51aa7d9dd545bb0af17",
   "patches": [
     {
       "order": 1,
@@ -589,6 +589,14 @@
     },
     {
       "order": 71,
+      "cwd": ".",
+      "hashMode": "lf-normalized",
+      "path": "patches/dolphin-wasm/snapshot/0074-jit-hint-every-cold-helper-call-arm.patch",
+      "size": 7927,
+      "sha256": "b5a2a28ef61e67bf267395364844ee55129c3aaf003ac62f6e330f834dada0ec"
+    },
+    {
+      "order": 72,
       "cwd": "Externals/SFML/SFML",
       "hashMode": "lf-normalized",
       "path": "patches/dolphin-wasm/submodules/0001-sfml-emscripten-config.patch",
@@ -596,7 +604,7 @@
       "sha256": "f82197a21fe982ad83f6ee7bbf5a03839b1cebd4d64da3eab11263842bf61d89"
     },
     {
-      "order": 72,
+      "order": 73,
       "cwd": "Externals/xxhash/xxHash",
       "hashMode": "lf-normalized",
       "path": "patches/dolphin-wasm/submodules/0002-xxhash-wasm-simd-scalar.patch",

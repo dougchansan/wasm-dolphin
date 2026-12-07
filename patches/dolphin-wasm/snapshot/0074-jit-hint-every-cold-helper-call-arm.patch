@@ -1,0 +1,225 @@
+diff --git a/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp b/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp
+index b969f66a2c..bd4f7d0828 100644
+--- a/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp
++++ b/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp
+@@ -283,6 +283,8 @@ constexpr u32 DOLPHIN_WEB_DISABLE_WASM_BATCH = 1u << 26;
+ constexpr u32 DOLPHIN_WEB_DISABLE_WASM_BRANCH_HINTS = 1u << 27;
+ // Kill switch for the rotate form of the JIT's 32-bit byte swap.
+ constexpr u32 DOLPHIN_WEB_DISABLE_WASM_ROTATE_BSWAP = 1u << 29;
++// Kill switch for the structural branch-hint scan (falls back to byte patterns).
++constexpr u32 DOLPHIN_WEB_DISABLE_WASM_STRUCTURAL_HINTS = 1u << 30;
+ // §28cz fastmem bounds-check HOIST. ENABLE polarity (NOT a disable bit): the
+ // per-block range-check hoist is emitted ONLY when this bit is SET. Default
+ // mask 0 → feature OFF → byte-identical codegen to today. ?fastmemhoist=1 opts
+@@ -7563,6 +7565,162 @@ std::vector<u8> BuildWasmCachedInterpreterBlock(std::span<const PPCAnalyst::Code
+   return WrapWasmBlockModule(body);
+ }
+ 
++// Finds every `if` whose else arm calls a function and whose then arm does not:
++// the shape of all fast paths in emitted blocks (inline access or computation in
++// the then arm, helper call in the else arm). Walks the function body, which
++// starts with its locals declaration. Returns false, leaving `out` unspecified,
++// on any opcode the block emitter never produces.
++bool FindColdElseIfs(const std::vector<u8>& body, std::vector<u32>* out)
++{
++  std::size_t pos = 0;
++  // Reads one LEB128 immediate (up to 64 bits, enough for every immediate the
++  // emitter writes) and stores its low 32 bits.
++  auto read_leb = [&](u32* value = nullptr) {
++    u64 result = 0;
++    for (u32 shift = 0; shift < 70 && pos < body.size(); shift += 7)
++    {
++      const u8 byte = body[pos++];
++      if (shift < 64)
++        result |= static_cast<u64>(byte & 0x7f) << shift;
++      if ((byte & 0x80) == 0)
++      {
++        if (value)
++          *value = static_cast<u32>(result);
++        return true;
++      }
++    }
++    return false;
++  };
++  u32 groups = 0;
++  if (!read_leb(&groups))
++    return false;
++  for (u32 i = 0; i < groups; ++i)
++  {
++    if (!read_leb() || pos >= body.size())
++      return false;
++    ++pos;  // value type
++  }
++  struct Frame
++  {
++    u32 pos;
++    bool is_if;
++    bool in_else;
++    bool then_calls;
++    bool else_calls;
++  };
++  std::vector<Frame> frames;
++  frames.push_back({0, false, false, false, false});  // function body
++  out->clear();
++  while (pos < body.size())
++  {
++    const u32 op_pos = static_cast<u32>(pos);
++    const u8 op = body[pos++];
++    switch (op)
++    {
++    case 0x02:
++    case 0x03:
++    case 0x04:
++    {
++      if (pos >= body.size())
++        return false;
++      const u8 type = body[pos];
++      if (type == 0x40 || type == 0x7f || type == 0x7e || type == 0x7d || type == 0x7c)
++        ++pos;
++      else if (!read_leb())
++        return false;
++      frames.push_back({op_pos, op == 0x04, false, false, false});
++      break;
++    }
++    case 0x05:
++      if (!frames.back().is_if)
++        return false;
++      frames.back().in_else = true;
++      break;
++    case 0x0b:
++    {
++      const Frame frame = frames.back();
++      frames.pop_back();
++      if (frame.is_if && frame.else_calls && !frame.then_calls)
++        out->push_back(frame.pos);
++      if (frames.empty())
++        return pos == body.size();
++      break;
++    }
++    case 0x10:
++    case 0x11:
++      if (!read_leb() || (op == 0x11 && !read_leb()))
++        return false;
++      for (Frame& frame : frames)
++      {
++        if (frame.is_if)
++          (frame.in_else ? frame.else_calls : frame.then_calls) = true;
++      }
++      break;
++    case 0x0c:
++    case 0x0d:
++    case 0x20:
++    case 0x21:
++    case 0x22:
++    case 0x23:
++    case 0x24:
++      if (!read_leb())
++        return false;
++      break;
++    case 0x0e:
++    {
++      u32 count = 0;
++      if (!read_leb(&count) || count > body.size())
++        return false;
++      for (u32 i = 0; i <= count; ++i)
++      {
++        if (!read_leb())
++          return false;
++      }
++      break;
++    }
++    case 0x3f:
++    case 0x40:
++      ++pos;
++      break;
++    case 0x41:
++    case 0x42:
++      if (!read_leb())
++        return false;
++      break;
++    case 0x43:
++      pos += 4;
++      break;
++    case 0x44:
++      pos += 8;
++      break;
++    case 0xfc:
++    {
++      u32 sub = 0;
++      if (!read_leb(&sub) || sub > 7)
++        return false;
++      break;
++    }
++    default:
++      if (op >= 0x28 && op <= 0x3e)
++      {
++        if (!read_leb() || !read_leb())
++          return false;
++      }
++      else if (op == 0x00 || op == 0x01 || op == 0x0f || op == 0x1a || op == 0x1b ||
++               (op >= 0x45 && op <= 0xc4))
++      {
++        // No immediates.
++      }
++      else
++      {
++        return false;
++      }
++      break;
++    }
++  }
++  return false;
++}
++
+ std::vector<u8> WrapWasmBlockModule(const std::vector<u8>& body)
+ {
+   std::vector<u8> bytes = {0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00};
+@@ -7622,25 +7780,34 @@ std::vector<u8> WrapWasmBlockModule(const std::vector<u8>& body)
+   EmitU32Leb(exports, WASM_IMPORT_FAST_MELEE_SERVICE_POLL_CALL_INDEX + 1);
+   EmitSection(bytes, 7, exports);
+ 
+-  // Branch hints (the "metadata.code.branch_hint" custom section). Every guest
+-  // memory access is `if (address is plain RAM) direct access else helper call`.
+-  // Without a hint the engine cannot tell that the helper call is the cold arm:
+-  // it keeps the call inline and saves every live register to the stack before
+-  // each access. Marking the `if` as likely taken moves the call out of line
+-  // and keeps the registers in place on the hot path. The section is advisory:
+-  // an offset that is not a branch instruction is ignored, so matching the two
+-  // byte patterns the range-check emitters end in (`i32.le_u; if` and
+-  // `i32.le_u; i32.and; if`) cannot change what a block computes.
++  // Branch hints (the "metadata.code.branch_hint" custom section). Every fast
++  // path in a block is `if (fast case) inline code else helper call`, e.g. a
++  // guest memory access on plain RAM. Without a hint the engine cannot tell that
++  // the helper call is the cold arm: it keeps the call inline and saves every
++  // live register to the stack before each access. Marking the `if` as likely
++  // taken moves the call out of line and keeps the registers in place on the
++  // hot path. The hinted `if`s are those whose else arm calls and whose then arm
++  // does not (FindColdElseIfs); if the body cannot be walked, fall back to the
++  // byte patterns the RAM range checks end in (`i32.le_u; if` and
++  // `i32.le_u; i32.and; if`). The section is advisory, so a hint cannot change
++  // what a block computes.
+   if (!DolphinWebHelperDisabled(DOLPHIN_WEB_DISABLE_WASM_BRANCH_HINTS))
+   {
+     std::vector<u32> hint_offsets;
+-    for (std::size_t i = 1; i + 1 < body.size(); ++i)
++    if (DolphinWebHelperDisabled(DOLPHIN_WEB_DISABLE_WASM_STRUCTURAL_HINTS) ||
++        !FindColdElseIfs(body, &hint_offsets))
+     {
+-      if (body[i] != 0x04)
+-        continue;
+-      if (body[i - 1] == 0x4d || (i >= 2 && body[i - 1] == 0x71 && body[i - 2] == 0x4d))
+-        hint_offsets.push_back(static_cast<u32>(i));
++      hint_offsets.clear();
++      for (std::size_t i = 1; i + 1 < body.size(); ++i)
++      {
++        if (body[i] != 0x04)
++          continue;
++        if (body[i - 1] == 0x4d || (i >= 2 && body[i - 1] == 0x71 && body[i - 2] == 0x4d))
++          hint_offsets.push_back(static_cast<u32>(i));
++      }
+     }
++    // Hints must be in increasing offset order; the walk reports inner ifs first.
++    std::sort(hint_offsets.begin(), hint_offsets.end());
+     if (!hint_offsets.empty())
+     {
+       std::vector<u8> hints;
