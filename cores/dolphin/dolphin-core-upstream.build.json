@@ -1,18 +1,18 @@
 {
   "schemaVersion": 1,
-  "createdAt": "2026-12-07T21:36:58.975Z",
-  "coreId": "sha256:f246c4153e2d7f28dcbf0e551f5f92dae30433998fe3ee49288317dba025ccf2",
+  "createdAt": "2026-12-09T22:10:19.615Z",
+  "coreId": "sha256:7eae2478924d158433cd45b46fd79309a4d17bbd2582b0c2045246516993a32e",
   "repository": {
-    "commit": "32d9dcf47db48c44c61372653a4c10cb254b4c1f",
-    "status": "M cores/dolphin/dolphin-core-upstream.wasm",
+    "commit": "ebaa7cd75dd695e9175376a2596d1ef6a2bc2a7e",
+    "status": "M cores/dolphin/dolphin-core-upstream.js\n M cores/dolphin/dolphin-core-upstream.wasm",
     "cleanTree": true
   },
   "source": {
     "upstreamCommit": "e22551eae1c84a7e4d0b6a5c519ef4ed4ef69df1",
-    "patchSeriesSha256": "d4e385531ff4e7cc9893b2c2ed0a9d6aea518f657c37c51aa7d9dd545bb0af17",
-    "vendorResultTree": "4602f7aa09dd0799bb733830504a532543ba85b8",
-    "sourceLockSha256": "66ad48fc6735f4bd2dbb85bedd9394089600ad83c9a08f2013b2b50a628c0353",
-    "vendorSnapshotSha256": "03caf9f02b3140108118862c11b1c4e30780b98ebb729d69e4e5a757616d5e52",
+    "patchSeriesSha256": "6d21a905488a5ecdf880e22936c0db218b82f9dfc159de26e1f6591340a662cc",
+    "vendorResultTree": "fca8c42aaa781aab4611834178cba7d42792cd30",
+    "sourceLockSha256": "cf98e9e8c7f3e88cefbde574ac9f3b561af0df1c5bf31ac893a4668272d87fff",
+    "vendorSnapshotSha256": "c7a2c84a249c544767110814a6f11854cb8336a5fb87a5271f14ac4c9d1e60f7",
     "localInputsSha256": "1b018c2900a2a224a1fab31c55e31fbc26cf023c53336d0001978e70c8cdf17c",
     "localInputs": [
       {
@@ -286,13 +286,13 @@
     "js": {
       "path": "G:\\wasm-dolphin\\cores\\dolphin\\dolphin-core-upstream.js",
       "size": 267092,
-      "sha256": "8f472b6a0089491fbc6e25558336fa160841710b56781159077c41fc85f761e1",
+      "sha256": "54d7f00855fa80e782b222477aa488e3ed9a22f3ac30d6c49b17a1c74b960614",
       "hashMode": "lf-normalized"
     },
     "wasm": {
       "path": "G:\\wasm-dolphin\\cores\\dolphin\\dolphin-core-upstream.wasm",
-      "size": 15173037,
-      "sha256": "f246c4153e2d7f28dcbf0e551f5f92dae30433998fe3ee49288317dba025ccf2",
+      "size": 15172569,
+      "sha256": "7eae2478924d158433cd45b46fd79309a4d17bbd2582b0c2045246516993a32e",
       "hashMode": "raw"
     },
     "wasmSections": [
@@ -308,8 +308,8 @@
       },
       {
         "id": 3,
-        "size": 12447,
-        "sha256": "52d3dcfad9f48c8ec2719e80e50e876b09ae74e8d6cdeaa48c9c1f0990461b35"
+        "size": 12446,
+        "sha256": "ce2490d3825dfe3bfafd3ebc2731906343d8cb9259c8b2a43d50e5607cf20d88"
       },
       {
         "id": 4,
@@ -319,22 +319,22 @@
       {
         "id": 6,
         "size": 49,
-        "sha256": "b6d9d260c04c835e2f98983979efee64099bc20f6ac693398805b48ed6180fe4"
+        "sha256": "5073d1bc5b0c931e52aca4c3d49327f00a29107f087c4c1e2d6e2ed77ecabaaa"
       },
       {
         "id": 7,
         "size": 1069,
-        "sha256": "51cd51675d78e038065db72bd7792e9a727599787d941500c292e5204a070da8"
+        "sha256": "1bf9dd710840ee6da4481dd10ea6573382898fbb183a322c53e975897e8e55df"
       },
       {
         "id": 8,
         "size": 2,
-        "sha256": "a2a7a86914552f2c8e8eb710a5437788addc52969e6f297456a45048c30591f0"
+        "sha256": "4b30c908955738d764f6f647751cf709e27fd5b41ce83fd72eacf0de0932effd"
       },
       {
         "id": 9,
         "size": 22553,
-        "sha256": "9a03c2a6ee5be5ea69cecafe7926f16044558b1f56446fd7d7fdbb20c5c6b1ac"
+        "sha256": "f34f38dfb690c6125b1bbfc78ac7e224ae80ded28c7130c94bc484e575625005"
       },
       {
         "id": 12,
@@ -343,18 +343,18 @@
       },
       {
         "id": 10,
-        "size": 10475901,
-        "sha256": "2f67d16c558fb0b533441245c451fb0d8843cd12af49fc8431a79f9313f414de"
+        "size": 10475677,
+        "sha256": "378380d17a15163a83f4de95038d277bf6af9edffe3d8dae25585eb53918a2ad"
       },
       {
         "id": 11,
-        "size": 2449742,
-        "sha256": "9deaf18619d916a6bbe33b5dd74b74d87cdf7f3e4de8c196e7ea02bbc7896a8d"
+        "size": 2449687,
+        "sha256": "3a965eff1384677c2f430c49c5ae950d2bfd3318790ed3c20ecb4fce5e320c06"
       },
       {
         "id": 0,
-        "size": 2206794,
-        "sha256": "1c539d4de8cf7b04bdcddc2f41eef2e8eacaba4a5864d1959727593c1a8f217a"
+        "size": 2206606,
+        "sha256": "629a7c6c0f5f88243abea35e747ec23166304acbe3ec25efa039746f7f1f7de7"
       }
     ]
   }
