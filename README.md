@@ -314,6 +314,23 @@ hardware run back out for perf-attribution work that must not pay the GPU pass
 and mapped readback; with the readback off, the path reports its sample source
 as `unsampled` rather than claiming an `xfb-hash` it never took.
 
+#### Benchmark: Mario Kart Wii live race on `video=wgpu`
+
+The current tuning target is Mario Kart Wii from a mid-race save state on the
+hardware WebGPU path, measured with [`tools/perf-ab.mjs`](tools/perf-ab.mjs):
+headed Chrome, AMD GPU, browser pinned to one CCD, 40 s per run, emulated
+frames advanced per 60 s of wall time (3600 = full speed).
+
+| Build | Median frames / 60 s | ≈ fps | Game speed |
+|---|---:|---:|---:|
+| Current core, gather-pipe integer stores off (`DISABLE=0x10000000`) | 2731 | 45.5 | 76% |
+| Current core (default) | 2963 | 49.4 | 82% |
+
+The gather-pipe integer-store fast path (patch 0076) is worth +8.0% on its own
+(8 of 8 pairs faster, resolution ±4.8%). The emulated CPU thread is the
+bottleneck here; the GPU thread mostly idles. Absolute numbers are
+machine-specific; compare builds only with paired A/B runs on one machine.
+
 This path needs Dolphin's shaders in WGSL. Dolphin generates GLSL → glslang
 compiles it to SPIR-V (in C++) → the Rust crate below does the final hop.
 
@@ -493,7 +510,7 @@ built from. The core `.wasm` in this repository is built from:
 
 - upstream Dolphin at commit
   [`e22551ea`](https://github.com/dolphin-emu/dolphin/commit/e22551eae1c84a7e4d0b6a5c519ef4ed4ef69df1),
-- plus the 54 patches in [`patches/dolphin-wasm/snapshot/`](patches/dolphin-wasm/snapshot),
+- plus the 73 patches in [`patches/dolphin-wasm/snapshot/`](patches/dolphin-wasm/snapshot),
 - plus the C-ABI shim in [`core/upstream/`](core/upstream) and the build driver
   in [`tools/`](tools).
 
