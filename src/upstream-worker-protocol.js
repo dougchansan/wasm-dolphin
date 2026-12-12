@@ -1,5 +1,5 @@
 export const DEFAULT_UPSTREAM_CORE_URL = "./cores/dolphin/dolphin-core-upstream.js";
-export const DEFAULT_UPSTREAM_CORE_SHA256 = "c4bf9c49c2b47abacf21d7fcbc5a3f904a250085ba551bbb8c866b966fe2493e";
+export const DEFAULT_UPSTREAM_CORE_SHA256 = "8bc8b1ad53359f7b8be7d9190240bb0d386e2074898d4af1fcd8f2a1bd5a0823";
 export const DISCIO_UPSTREAM_CORE_URL = "./cores/dolphin/dolphin-upstream.js";
 export const WORKERFS_MOUNT_DIR = "/workerfs";
 export const XFB_FAST_PATH_FLAGS = Object.freeze({
