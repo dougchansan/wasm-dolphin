@@ -321,15 +321,20 @@ hardware WebGPU path, measured with [`tools/perf-ab.mjs`](tools/perf-ab.mjs):
 headed Chrome, AMD GPU, browser pinned to one CCD, 40 s per run, emulated
 frames advanced per 60 s of wall time (3600 = full speed).
 
-| Build | Median frames / 60 s | ≈ fps | Game speed |
-|---|---:|---:|---:|
-| Current core, gather-pipe integer stores off (`DISABLE=0x10000000`) | 2731 | 45.5 | 76% |
-| Current core (default) | 2963 | 49.4 | 82% |
+The current core runs the race at **2,650–2,960 frames per 60 s (about 44–49
+fps, 74–82% of full speed)**. The spread is day-to-day machine load, not the
+build. The latest CPU-thread fast paths, each measured as the same build with
+its disable bit on vs off:
 
-The gather-pipe integer-store fast path (patch 0076) is worth +8.0% on its own
-(8 of 8 pairs faster, resolution ±4.8%). The emulated CPU thread is the
-bottleneck here; the GPU thread mostly idles. Absolute numbers are
-machine-specific; compare builds only with paired A/B runs on one machine.
+| Patch | What it does | Disable bit | Median gain | Pairs faster |
+|---|---|---|---:|---:|
+| 0076 | Integer stores to the GPU command pipe go straight into its buffer | `0x10000000` | +8.0% | 8 of 8 |
+| 0077 | Wii MEM2 loads and stores skip the emulated-memory call | `0x40000` | +4.4% | 10 of 12 |
+| both | `DISABLE=0x10040000` vs default | — | +8.7% | 8 of 10 |
+
+The emulated CPU thread is the bottleneck here; the GPU thread mostly idles.
+Absolute numbers are machine-specific; compare builds only with paired A/B
+runs on one machine, toggling a disable bit inside one build where possible.
 
 This path needs Dolphin's shaders in WGSL. Dolphin generates GLSL → glslang
 compiles it to SPIR-V (in C++) → the Rust crate below does the final hop.
@@ -510,7 +515,7 @@ built from. The core `.wasm` in this repository is built from:
 
 - upstream Dolphin at commit
   [`e22551ea`](https://github.com/dolphin-emu/dolphin/commit/e22551eae1c84a7e4d0b6a5c519ef4ed4ef69df1),
-- plus the 73 patches in [`patches/dolphin-wasm/snapshot/`](patches/dolphin-wasm/snapshot),
+- plus the 74 patches in [`patches/dolphin-wasm/snapshot/`](patches/dolphin-wasm/snapshot),
 - plus the C-ABI shim in [`core/upstream/`](core/upstream) and the build driver
   in [`tools/`](tools).
 
