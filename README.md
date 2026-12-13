@@ -338,8 +338,9 @@ the same core measured on 2026-12-12 with other programs running:
 | V-Cache CCD | 3,517–3,601 (6 runs) | 98–100% |
 | No pinning | 2,170–2,567 (10 runs) | 60–71% |
 
-These runs reuse a warm JIT cache; from a cold cache the race took about 65 s
-to reach full speed. Shortly after a reboot it also reached full speed without pinning.
+These runs reuse a warm JIT cache; from a cold cache the race took
+about 10 s in one run and 65 s in another to get close to full speed. Shortly
+after a reboot it also reached full speed without pinning.
 
 The latest CPU-thread fast paths, each measured on the smaller-cache CCD as the
 same build with its disable bit on vs off:
@@ -348,7 +349,8 @@ same build with its disable bit on vs off:
 |---|---|---|---:|---:|
 | 0076 | Integer stores to the GPU command pipe go straight into its buffer | `0x10000000` | +8.0% | 8 of 8 |
 | 0077 | Wii MEM2 loads and stores skip the emulated-memory call | `0x40000` | +4.4% | 10 of 12 |
-| both | `DISABLE=0x10040000` vs default | — | +8.7% | 8 of 10 |
+| 0078 | Float and paired-single instructions repeat fewer MSR, HID2 and GQR checks | `0x1090000` | +4.5% | 54 of 68 |
+| 0076 + 0077 | `DISABLE=0x10040000` vs default | — | +8.7% | 8 of 10 |
 
 The emulated CPU thread is the bottleneck here; the GPU thread mostly idles.
 Absolute numbers are machine-specific; compare builds only with paired A/B
@@ -533,7 +535,7 @@ built from. The core `.wasm` in this repository is built from:
 
 - upstream Dolphin at commit
   [`e22551ea`](https://github.com/dolphin-emu/dolphin/commit/e22551eae1c84a7e4d0b6a5c519ef4ed4ef69df1),
-- plus the 74 patches in [`patches/dolphin-wasm/snapshot/`](patches/dolphin-wasm/snapshot),
+- plus the 75 patches in [`patches/dolphin-wasm/snapshot/`](patches/dolphin-wasm/snapshot),
 - plus the C-ABI shim in [`core/upstream/`](core/upstream) and the build driver
   in [`tools/`](tools).
 
