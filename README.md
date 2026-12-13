@@ -43,12 +43,20 @@ git clone https://github.com/dougchansan/wasm-dolphin && cd wasm-dolphin && npm 
 SharedArrayBuffer needs) and opens the page in your default browser. Then
 **drag a disc image onto the page**.
 
-That is the whole setup. Two variants if you need them:
+That is the whole setup. Three variants if you need them:
 
 ```bash
+npm run play:vcache  # Windows, Ryzen with 3D V-Cache on one CCD: pin Chrome to it
 npm start            # same server, but don't open a browser
 PORT=9000 npm start  # pick the port (default 8080; it steps up if taken)
 ```
+
+`play:vcache` is for CPUs such as the 9950X3D, where only some cores have the
+large cache ([why it matters](#benchmark-mario-kart-wii-live-race-on-videowgpu)).
+It opens a separate Chrome profile, because a Chrome that is already running
+would take over the launch and ignore the pinning. Settings, saves, and the JIT
+cache start empty there and are kept between launches. On any other machine it
+opens your default browser normally.
 
 <details>
 <summary>No git? Download the ZIP instead</summary>
@@ -321,10 +329,20 @@ hardware WebGPU path, measured with [`tools/perf-ab.mjs`](tools/perf-ab.mjs):
 headed Chrome, AMD GPU, browser pinned to one CCD, 40 s per run, emulated
 frames advanced per 60 s of wall time (3600 = full speed).
 
-The current core runs the race at **2,650–2,960 frames per 60 s (about 44–49
-fps, 74–82% of full speed)**. The spread is day-to-day machine load, not the
-build. The latest CPU-thread fast paths, each measured as the same build with
-its disable bit on vs off:
+Speed depends heavily on which CPU cores Chrome runs on. On the test machine,
+a Ryzen with two core groups (CCDs) of which only one has the large 3D V-Cache,
+the same core measured on 2026-12-12 with other programs running:
+
+| Chrome runs on | Frames / 60 s | Share of full speed |
+|---|---:|---:|
+| V-Cache CCD | 3,517–3,601 (6 runs) | 98–100% |
+| No pinning | 2,170–2,567 (10 runs) | 60–71% |
+
+These runs reuse a warm JIT cache; from a cold cache the race took about 65 s
+to reach full speed. Shortly after a reboot it also reached full speed without pinning.
+
+The latest CPU-thread fast paths, each measured on the smaller-cache CCD as the
+same build with its disable bit on vs off:
 
 | Patch | What it does | Disable bit | Median gain | Pairs faster |
 |---|---|---|---:|---:|
