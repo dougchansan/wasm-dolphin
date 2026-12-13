@@ -1,0 +1,501 @@
+diff --git a/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp b/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp
+index dea8910..8d65932 100644
+--- a/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp
++++ b/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp
+@@ -287,6 +287,14 @@ constexpr u32 DOLPHIN_WEB_DISABLE_WASM_ROTATE_BSWAP = 1u << 29;
+ constexpr u32 DOLPHIN_WEB_DISABLE_WASM_GATHER_PIPE_INT_STORE = 1u << 28;
+ // Kill switch for the inline MEM2 (Wii 0x90000000) path on integer loads and stores.
+ constexpr u32 DOLPHIN_WEB_DISABLE_WASM_MEM2_DIRECT = 1u << 18;
++// Kill switch for the merged MSR / GQR compares in the float and paired-single
++// fast-path conditions (one load and one compare instead of two of each).
++constexpr u32 DOLPHIN_WEB_DISABLE_WASM_MERGED_FP_GUARDS = 1u << 16;
++// Kill switch for keeping MSR, HID2 and the GQRs in wasm locals across a block.
++constexpr u32 DOLPHIN_WEB_DISABLE_WASM_FP_STATE_LOCALS = 1u << 19;
++// Kill switch for dropping the MSR.FP test on float instructions that follow
++// another float instruction in the same block.
++constexpr u32 DOLPHIN_WEB_DISABLE_WASM_FP_GUARD_ELISION = 1u << 24;
+ // Kill switch for the structural branch-hint scan (falls back to byte patterns).
+ constexpr u32 DOLPHIN_WEB_DISABLE_WASM_STRUCTURAL_HINTS = 1u << 30;
+ // §28cz fastmem bounds-check HOIST. ENABLE polarity (NOT a disable bit): the
+@@ -2676,6 +2684,68 @@ struct WasmGprRegCache
+ };
+ static WasmGprRegCache s_gpr_rc;
+ 
++// MSR, HID2 and GQR0-7 kept in wasm locals across a block. The float and
++// paired-single fast paths test these fields before every access; reading them
++// once per block replaces a memory load at each site with a register test.
++// A slot is filled only at the top level of the block body (never inside a
++// conditional arm), immediately before an instruction that tests it, so every
++// later read is dominated by the fill. A slot is dropped when the block emits
++// a store to its field or a call to a helper that may write it; helpers that
++// only raise an exception return through the halt check and leave the block.
++constexpr u32 WASM_FP_STATE_LOCAL_BASE = 41;  // i32 locals 41..50, after WASM_FMH_FLAG_LOCAL
++constexpr u32 WASM_FP_STATE_SLOT_MSR = 0;
++constexpr u32 WASM_FP_STATE_SLOT_HID2 = 1;
++constexpr u32 WASM_FP_STATE_SLOT_GQR0 = 2;
++constexpr u32 WASM_FP_STATE_SLOTS = 10;
++struct WasmFpStateLocals
++{
++  bool active = false;
++  u32 msr_offset = 0;
++  u32 spr_offset = 0;
++  bool valid[WASM_FP_STATE_SLOTS] = {};
++  // MSR.FP is known to be set at this point of the block: an earlier float
++  // instruction ran to completion (with FP clear its fallback helper raises the
++  // FP-unavailable exception and the block returns), and nothing emitted since
++  // can have written MSR. Independent of `active`.
++  bool fp_known_set = false;
++  u32 invalidations = 0;
++};
++static WasmFpStateLocals s_fp_state_locals;
++
++inline bool FpStateLocalSlot(u32 offset, u32* out_slot)
++{
++  if (!s_fp_state_locals.active)
++    return false;
++  if (offset == s_fp_state_locals.msr_offset)
++  {
++    *out_slot = WASM_FP_STATE_SLOT_MSR;
++    return true;
++  }
++  if (offset == s_fp_state_locals.spr_offset + SPR_HID2 * sizeof(u32))
++  {
++    *out_slot = WASM_FP_STATE_SLOT_HID2;
++    return true;
++  }
++  const u32 gqr0 = s_fp_state_locals.spr_offset + SPR_GQR0 * sizeof(u32);
++  if (offset >= gqr0 && offset < gqr0 + 8 * sizeof(u32) && ((offset - gqr0) % sizeof(u32)) == 0)
++  {
++    *out_slot = WASM_FP_STATE_SLOT_GQR0 + (offset - gqr0) / sizeof(u32);
++    return true;
++  }
++  return false;
++}
++
++inline void InvalidateFpStateLocals()
++{
++  for (bool& valid : s_fp_state_locals.valid)
++    valid = false;
++  s_fp_state_locals.fp_known_set = false;
++  ++s_fp_state_locals.invalidations;
++}
++
++// Pushes a nonzero i32 when MSR.FP is set.
++void EmitMsrFpAvailable(std::vector<u8>& body, u32 msr_offset);
++
+ // §28cz fastmem bounds-check hoist plan. Built per block (gated on the enable
+ // bit) BEFORE the emit loop by AnalyzeFastmemHoistPlan, which re-runs the exact
+ // s_fmh_ grouping logic and records, per CodeOp, whether the op is the first
+@@ -2829,6 +2899,12 @@ void EmitStateLoadU32(std::vector<u8>& body, u32 offset)
+     EmitLocalGet(body, WASM_GPR_LOCAL_BASE + gpr_index);
+     return;
+   }
++  u32 fp_state_slot;
++  if (FpStateLocalSlot(offset, &fp_state_slot) && s_fp_state_locals.valid[fp_state_slot])
++  {
++    EmitLocalGet(body, WASM_FP_STATE_LOCAL_BASE + fp_state_slot);
++    return;
++  }
+   ++s_wasm_emit_state_load_u32_count;
+   EmitLocalGet(body, 0);
+   body.push_back(0x28);
+@@ -2836,6 +2912,33 @@ void EmitStateLoadU32(std::vector<u8>& body, u32 offset)
+   EmitU32Leb(body, offset);
+ }
+ 
++void EmitMsrFpAvailable(std::vector<u8>& body, u32 msr_offset)
++{
++  if (s_fp_state_locals.fp_known_set)
++  {
++    EmitI32Const(body, 1);
++    return;
++  }
++  EmitStateLoadU32(body, msr_offset);
++  EmitI32Const(body, 1u << 13);
++  body.push_back(0x71);
++}
++
++// Fills one MSR/HID2/GQR local from guest state. Call only at the top level of
++// the block body.
++void EmitFillFpStateLocal(std::vector<u8>& body, u32 offset)
++{
++  u32 slot;
++  if (!FpStateLocalSlot(offset, &slot) || s_fp_state_locals.valid[slot])
++    return;
++  EmitLocalGet(body, 0);
++  body.push_back(0x28);
++  body.push_back(0x02);
++  EmitU32Leb(body, offset);
++  EmitLocalSet(body, WASM_FP_STATE_LOCAL_BASE + slot);
++  s_fp_state_locals.valid[slot] = true;
++}
++
+ void EmitStateLoadF64(std::vector<u8>& body, u32 offset)
+ {
+   ++s_wasm_emit_state_load_f64_count;
+@@ -2888,6 +2991,14 @@ void EmitStateStoreU32Suffix(std::vector<u8>& body, u32 offset)
+     s_gpr_rc.dirty[gpr_index] = true;
+     return;
+   }
++  u32 fp_state_slot;
++  if (FpStateLocalSlot(offset, &fp_state_slot))
++    s_fp_state_locals.valid[fp_state_slot] = false;
++  if (offset == s_fp_state_locals.msr_offset)
++  {
++    s_fp_state_locals.fp_known_set = false;
++    ++s_fp_state_locals.invalidations;
++  }
+   ++s_wasm_emit_state_store_u32_count;
+   body.push_back(0x36);
+   body.push_back(0x02);
+@@ -4423,6 +4534,7 @@ void EmitSystemCall(std::vector<u8>& body, const PPCAnalyst::CodeOp& op, u32 dow
+   body.push_back(0x10);
+   EmitU32Leb(body, 10);
+   EmitImportedHaltCheck(body);
++  InvalidateFpStateLocals();  // the helper may write MSR, HID2 or a GQR
+   EmitRegCacheReloadAll(body);  // helper may have written arbitrary GPRs
+ }
+ 
+@@ -4438,6 +4550,7 @@ void EmitInterpretCall(std::vector<u8>& body, const PPCAnalyst::CodeOp& op, u32
+   body.push_back(0x10);
+   EmitU32Leb(body, WASM_IMPORT_INTERPRET_INDEX);
+   EmitImportedHaltCheck(body);
++  InvalidateFpStateLocals();  // the helper may write MSR, HID2 or a GQR
+   EmitRegCacheReloadAll(body);  // interpret may have written arbitrary GPRs
+ }
+ 
+@@ -4453,6 +4566,7 @@ void EmitFastOsInterruptCall(std::vector<u8>& body, u32 current_pc,
+   body.push_back(0x10);
+   EmitU32Leb(body, WASM_IMPORT_FAST_OS_INTERRUPT_CALL_INDEX);
+   EmitImportedHaltCheck(body);
++  InvalidateFpStateLocals();  // the helper may write MSR, HID2 or a GQR
+   EmitRegCacheReloadAll(body);  // interrupt handler may write arbitrary GPRs
+ }
+ 
+@@ -4464,6 +4578,7 @@ void EmitFastMeleeInputStatusCall(std::vector<u8>& body, u32 current_pc)
+   body.push_back(0x10);
+   EmitU32Leb(body, WASM_IMPORT_FAST_MELEE_INPUT_STATUS_CALL_INDEX);
+   EmitImportedHaltCheck(body);
++  InvalidateFpStateLocals();  // the helper may write MSR, HID2 or a GQR
+   EmitRegCacheReloadAll(body);  // HLE call may write arbitrary GPRs
+ }
+ 
+@@ -4478,6 +4593,7 @@ void EmitFastMeleeStatusCall(std::vector<u8>& body, u32 current_pc, u32 downcoun
+   body.push_back(0x10);
+   EmitU32Leb(body, WASM_IMPORT_FAST_MELEE_STATUS_CALL_INDEX);
+   EmitImportedHaltCheck(body);
++  InvalidateFpStateLocals();  // the helper may write MSR, HID2 or a GQR
+   EmitRegCacheReloadAll(body);  // HLE call may write arbitrary GPRs
+ }
+ 
+@@ -4492,6 +4608,7 @@ void EmitFastMeleeServicePollCall(std::vector<u8>& body, u32 current_pc, u32 dow
+   body.push_back(0x10);
+   EmitU32Leb(body, WASM_IMPORT_FAST_MELEE_SERVICE_POLL_CALL_INDEX);
+   EmitImportedHaltCheck(body);
++  InvalidateFpStateLocals();  // the helper may write MSR, HID2 or a GQR
+   EmitRegCacheReloadAll(body);  // HLE call may write arbitrary GPRs
+ }
+ 
+@@ -4574,9 +4691,7 @@ void EmitFctiwzFast(std::vector<u8>& body, const WasmStateLayout& layout,
+     return;
+   }
+ 
+-  EmitStateLoadU32(body, layout.msr_offset);
+-  EmitI32Const(body, 1u << 13);
+-  body.push_back(0x71);
++  EmitMsrFpAvailable(body, layout.msr_offset);
+   body.push_back(0x04);
+   body.push_back(0x40);
+ 
+@@ -4701,9 +4816,7 @@ void EmitFloatCompare(std::vector<u8>& body, const WasmStateLayout& layout,
+ {
+   const UGeckoInstruction inst = op.inst;
+ 
+-  EmitStateLoadU32(body, layout.msr_offset);
+-  EmitI32Const(body, 1u << 13);
+-  body.push_back(0x71);
++  EmitMsrFpAvailable(body, layout.msr_offset);
+   body.push_back(0x04);
+   body.push_back(0x40);
+ 
+@@ -4744,9 +4857,19 @@ void EmitFloatCompare(std::vector<u8>& body, const WasmStateLayout& layout,
+   body.push_back(0x0b);
+ }
+ 
+-void EmitAlignedFloatFastPathCondition(std::vector<u8>& body, const WasmStateLayout& layout,
+-                                       bool l1_cache, u32 bytes = sizeof(u32))
++// Pushes (MSR.FP set && MSR.LE clear).
++void EmitMsrFpEnabledBigEndian(std::vector<u8>& body, const WasmStateLayout& layout)
+ {
++  if (!DolphinWebHelperDisabled(DOLPHIN_WEB_DISABLE_WASM_MERGED_FP_GUARDS))
++  {
++    EmitStateLoadU32(body, layout.msr_offset);
++    EmitI32Const(body, (1u << 13) | 1u);
++    body.push_back(0x71);
++    EmitI32Const(body, 1u << 13);
++    body.push_back(0x46);
++    return;
++  }
++
+   EmitStateLoadU32(body, layout.msr_offset);
+   EmitI32Const(body, 1u << 13);
+   body.push_back(0x71);
+@@ -4758,6 +4881,12 @@ void EmitAlignedFloatFastPathCondition(std::vector<u8>& body, const WasmStateLay
+   body.push_back(0x71);
+   body.push_back(0x45);
+   body.push_back(0x71);
++}
++
++void EmitAlignedFloatFastPathCondition(std::vector<u8>& body, const WasmStateLayout& layout,
++                                       bool l1_cache, u32 bytes = sizeof(u32))
++{
++  EmitMsrFpEnabledBigEndian(body, layout);
+ 
+   EmitLocalGet(body, 1);
+   EmitI32Const(body, 3);
+@@ -4774,17 +4903,7 @@ void EmitAlignedFloatFastPathCondition(std::vector<u8>& body, const WasmStateLay
+ 
+ void EmitGatherPipeFloatStoreCondition(std::vector<u8>& body, const WasmStateLayout& layout)
+ {
+-  EmitStateLoadU32(body, layout.msr_offset);
+-  EmitI32Const(body, 1u << 13);
+-  body.push_back(0x71);
+-  EmitI32Const(body, 0);
+-  body.push_back(0x47);
+-
+-  EmitStateLoadU32(body, layout.msr_offset);
+-  EmitI32Const(body, 1);
+-  body.push_back(0x71);
+-  body.push_back(0x45);
+-  body.push_back(0x71);
++  EmitMsrFpEnabledBigEndian(body, layout);
+ 
+   EmitLocalGet(body, 1);
+   EmitI32Const(body, 3);
+@@ -5089,9 +5208,7 @@ void EmitStfiwx(std::vector<u8>& body, const WasmStateLayout& layout, const PPCA
+ void EmitFpuAvailableOrFallback(std::vector<u8>& body, const PPCAnalyst::CodeOp& op,
+                                 const WasmStateLayout& layout, u32 downcount)
+ {
+-  EmitStateLoadU32(body, layout.msr_offset);
+-  EmitI32Const(body, 1u << 13);
+-  body.push_back(0x71);
++  EmitMsrFpAvailable(body, layout.msr_offset);
+   body.push_back(0x04);
+   body.push_back(0x40);
+ }
+@@ -5463,17 +5580,7 @@ bool IsPpcWasmSpecializedFpuInstruction(UGeckoInstruction inst)
+ void EmitPsqFloatFastPathCondition(std::vector<u8>& body, const WasmStateLayout& layout,
+                                    UGeckoInstruction inst, bool store)
+ {
+-  EmitStateLoadU32(body, layout.msr_offset);
+-  EmitI32Const(body, 1u << 13);
+-  body.push_back(0x71);
+-  EmitI32Const(body, 0);
+-  body.push_back(0x47);
+-
+-  EmitStateLoadU32(body, layout.msr_offset);
+-  EmitI32Const(body, 1);
+-  body.push_back(0x71);
+-  body.push_back(0x45);
+-  body.push_back(0x71);
++  EmitMsrFpEnabledBigEndian(body, layout);
+ 
+   EmitStateLoadU32(body, SprOffset(layout, SPR_HID2));
+   EmitI32Const(body, 1u << 31);
+@@ -5501,17 +5608,7 @@ void EmitPsqTypeScaleFastPathCondition(std::vector<u8>& body, const WasmStateLay
+                                        UGeckoInstruction inst, bool store, u32 type, u32 scale,
+                                        u32 element_bytes, bool l1_cache)
+ {
+-  EmitStateLoadU32(body, layout.msr_offset);
+-  EmitI32Const(body, 1u << 13);
+-  body.push_back(0x71);
+-  EmitI32Const(body, 0);
+-  body.push_back(0x47);
+-
+-  EmitStateLoadU32(body, layout.msr_offset);
+-  EmitI32Const(body, 1);
+-  body.push_back(0x71);
+-  body.push_back(0x45);
+-  body.push_back(0x71);
++  EmitMsrFpEnabledBigEndian(body, layout);
+ 
+   EmitStateLoadU32(body, SprOffset(layout, SPR_HID2));
+   EmitI32Const(body, 1u << 31);
+@@ -5520,31 +5617,45 @@ void EmitPsqTypeScaleFastPathCondition(std::vector<u8>& body, const WasmStateLay
+   body.push_back(0x47);
+   body.push_back(0x71);
+ 
+-  EmitStateLoadU32(body, SprOffset(layout, SPR_GQR0 + inst.I));
+-  if (store)
++  if (!DolphinWebHelperDisabled(DOLPHIN_WEB_DISABLE_WASM_MERGED_FP_GUARDS))
+   {
+-    EmitI32Const(body, 7);
++    // Type and scale sit in one half of the GQR: compare both fields at once.
++    const u32 shift = store ? 0 : 16;
++    EmitStateLoadU32(body, SprOffset(layout, SPR_GQR0 + inst.I));
++    EmitI32Const(body, 0x3f07u << shift);
++    body.push_back(0x71);
++    EmitI32Const(body, (((scale & 0x3f) << 8) | (type & 7)) << shift);
++    body.push_back(0x46);
+     body.push_back(0x71);
+   }
+   else
+   {
+-    EmitI32Const(body, 16);
++    EmitStateLoadU32(body, SprOffset(layout, SPR_GQR0 + inst.I));
++    if (store)
++    {
++      EmitI32Const(body, 7);
++      body.push_back(0x71);
++    }
++    else
++    {
++      EmitI32Const(body, 16);
++      body.push_back(0x76);
++      EmitI32Const(body, 7);
++      body.push_back(0x71);
++    }
++    EmitI32Const(body, type);
++    body.push_back(0x46);
++    body.push_back(0x71);
++
++    EmitStateLoadU32(body, SprOffset(layout, SPR_GQR0 + inst.I));
++    EmitI32Const(body, store ? 8 : 24);
+     body.push_back(0x76);
+-    EmitI32Const(body, 7);
++    EmitI32Const(body, 0x3f);
++    body.push_back(0x71);
++    EmitI32Const(body, scale);
++    body.push_back(0x46);
+     body.push_back(0x71);
+   }
+-  EmitI32Const(body, type);
+-  body.push_back(0x46);
+-  body.push_back(0x71);
+-
+-  EmitStateLoadU32(body, SprOffset(layout, SPR_GQR0 + inst.I));
+-  EmitI32Const(body, store ? 8 : 24);
+-  body.push_back(0x76);
+-  EmitI32Const(body, 0x3f);
+-  body.push_back(0x71);
+-  EmitI32Const(body, scale);
+-  body.push_back(0x46);
+-  body.push_back(0x71);
+ 
+   if (l1_cache)
+     EmitIsL1CacheAddressForSize(body, layout, inst.W ? element_bytes : element_bytes * 2);
+@@ -5556,17 +5667,7 @@ void EmitPsqTypeScaleFastPathCondition(std::vector<u8>& body, const WasmStateLay
+ void EmitPsqGatherPipeFloatStoreCondition(std::vector<u8>& body, const WasmStateLayout& layout,
+                                           UGeckoInstruction inst)
+ {
+-  EmitStateLoadU32(body, layout.msr_offset);
+-  EmitI32Const(body, 1u << 13);
+-  body.push_back(0x71);
+-  EmitI32Const(body, 0);
+-  body.push_back(0x47);
+-
+-  EmitStateLoadU32(body, layout.msr_offset);
+-  EmitI32Const(body, 1);
+-  body.push_back(0x71);
+-  body.push_back(0x45);
+-  body.push_back(0x71);
++  EmitMsrFpEnabledBigEndian(body, layout);
+ 
+   EmitStateLoadU32(body, SprOffset(layout, SPR_HID2));
+   EmitI32Const(body, 1u << 31);
+@@ -8150,6 +8251,34 @@ std::vector<u8> BuildWasmCachedInterpreterBlockBody(std::span<const PPCAnalyst::
+       ? std::vector<u8>{0x06, 0x03, 0x7f, 0x02, 0x7e, 0x01, 0x7c, 0x01, 0x7f, 0x20, 0x7f, 0x01, 0x7f}
+       : std::vector<u8>{0x05, 0x03, 0x7f, 0x02, 0x7e, 0x01, 0x7c, 0x01, 0x7f, 0x20, 0x7f};
+ 
++  // MSR/HID2/GQR locals: only blocks that hold a specialised float or
++  // paired-single instruction use them. Those blocks take the six-group locals
++  // header with the last group widened from 1 to 11 i32 (indices 40..50); the
++  // header length is unchanged, so ExtractWasmBlockInstructions still applies.
++  s_fp_state_locals.active = false;
++  s_fp_state_locals.msr_offset = layout.msr_offset;
++  s_fp_state_locals.spr_offset = layout.spr_offset;
++  InvalidateFpStateLocals();
++  const bool fp_guard_elision =
++      !DolphinWebHelperDisabled(DOLPHIN_WEB_DISABLE_WASM_FP_GUARD_ELISION);
++  if (!DolphinWebHelperDisabled(DOLPHIN_WEB_DISABLE_WASM_FP_STATE_LOCALS))
++  {
++    for (const PPCAnalyst::CodeOp& op : ops)
++    {
++      if (!op.skip && (op.opinfo->flags & FL_USE_FPU) != 0 &&
++          IsPpcWasmSpecializedFpuInstruction(op.inst))
++      {
++        s_fp_state_locals.active = true;
++        break;
++      }
++    }
++  }
++  if (s_fp_state_locals.active)
++  {
++    body = std::vector<u8>{0x06, 0x03, 0x7f, 0x02, 0x7e, 0x01, 0x7c, 0x01, 0x7f, 0x20, 0x7f,
++                           static_cast<u8>(0x01 + WASM_FP_STATE_SLOTS), 0x7f};
++  }
++
+   // §28cx C1: set up the GPR register cache for this block, then eagerly load
+   // every GPR the block reads or writes into its local. Eager (not lazy) load
+   // guarantees a GPR is resident on every control-flow path before any
+@@ -8186,6 +8315,20 @@ std::vector<u8> BuildWasmCachedInterpreterBlockBody(std::span<const PPCAnalyst::
+     if (op.skip)
+       continue;
+ 
++    // Top level of the body: fill the locals this instruction's guards test.
++    if (s_fp_state_locals.active && (op.opinfo->flags & FL_USE_FPU) != 0 &&
++        IsPpcWasmSpecializedFpuInstruction(op.inst))
++    {
++      EmitFillFpStateLocal(body, layout.msr_offset);
++      const u32 opcd = op.inst.OPCD;
++      if (opcd == 56 || opcd == 57 || opcd == 60 || opcd == 61)
++      {
++        EmitFillFpStateLocal(body, SprOffset(layout, SPR_HID2));
++        EmitFillFpStateLocal(body, SprOffset(layout, SPR_GQR0 + op.inst.I));
++      }
++    }
++
++    const u32 invalidations_before = s_fp_state_locals.invalidations;
+     if (!EmitWasmSupportedIntegerInstruction(body, layout, op, downcount))
+     {
+       if (!allow_interpret_fallback)
+@@ -8199,12 +8342,21 @@ std::vector<u8> BuildWasmCachedInterpreterBlockBody(std::span<const PPCAnalyst::
+             s_wasm_emit_fail_sample_pcs[key] = op.address;
+         }
+         s_gpr_rc.active = false;  // §28cx C1: don't leak cache state on abort
++        s_fp_state_locals.active = false;
++        s_fp_state_locals.fp_known_set = false;
+         s_fmh_plan.active = false;  // §28cz: don't leak hoist plan on abort
+         s_fmh_plan.ops.clear();
+         return {};
+       }
+       EmitInterpretCall(body, op, downcount, op.canEndBlock);
+     }
++    else if (fp_guard_elision && (op.opinfo->flags & FL_USE_FPU) != 0 &&
++             s_fp_state_locals.invalidations == invalidations_before)
++    {
++      // Every float emitter falls back, with FP clear, to a helper that starts
++      // with DolphinWeb_CachedInterpreterCheckFpu and so leaves the block.
++      s_fp_state_locals.fp_known_set = true;
++    }
+   }
+ 
+   // §28cx C1: commit all dirty GPR locals to guest memory before the block's
+@@ -8222,6 +8374,8 @@ std::vector<u8> BuildWasmCachedInterpreterBlockBody(std::span<const PPCAnalyst::
+   body.push_back(0x0b);
+ 
+   s_gpr_rc.active = false;  // §28cx C1: cache state is per-block; clear on exit
++  s_fp_state_locals.active = false;
++  s_fp_state_locals.fp_known_set = false;
+   s_fmh_plan.active = false;  // §28cz: hoist plan is per-block; clear on exit
+   s_fmh_plan.ops.clear();
+   return body;
+@@ -11308,6 +11462,8 @@ void CachedInterpreter::MaybeBuildWasmBatch()
+   // Locals: the superset of every block layout (incl. the fastmem-hoist flag).
+   std::vector<u8> body = {0x06, 0x03, 0x7f, 0x02, 0x7e, 0x01, 0x7c, 0x01, 0x7f, 0x20, 0x7f,
+                           0x01, 0x7f};
++  if (!DolphinWebHelperDisabled(DOLPHIN_WEB_DISABLE_WASM_FP_STATE_LOCALS))
++    body[11] = static_cast<u8>(0x01 + WASM_FP_STATE_SLOTS);  // plus the MSR/HID2/GQR locals 41..50
+   const u32 n = static_cast<u32>(members.size());
+   for (u32 i = 0; i < n; ++i)
+     body.insert(body.end(), {0x02, 0x40});  // block (empty)
