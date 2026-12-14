@@ -370,6 +370,7 @@ same build with its disable bit on vs off:
 | 0076 | Integer stores to the GPU command pipe go straight into its buffer | `0x10000000` | +8.0% | 8 of 8 |
 | 0077 | Wii MEM2 loads and stores skip the emulated-memory call | `0x40000` | +4.4% | 10 of 12 |
 | 0078 | Float and paired-single instructions repeat fewer MSR, HID2 and GQR checks | `0x1090000` | +4.5% | 54 of 68 |
+| 0079 | Register save/restore helpers and byte copies run natively | `0x80000000` | +1.9% | 12 of 12 |
 | 0076 + 0077 | `DISABLE=0x10040000` vs default | — | +8.7% | 8 of 10 |
 
 The emulated CPU thread is the bottleneck here; the GPU thread mostly idles.
