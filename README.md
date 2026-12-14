@@ -144,7 +144,7 @@ configuration.
 | Frame queue | 4 frames | How many frames the paced presenter buffers before painting. Deeper is smoother but adds latency. | `queue=4` |
 | Pacing | Tick | When the canvas repaints. **Tick** paints each new frame immediately *and* re-paints the last good frame on a steady 16.7ms tick, so the canvas keeps refreshing while the rasterizer repeats frames. | `pacing=tick` |
 | Frame hold | Off | Hardware WebGPU only. Holds early frames for up to this long to even out frame timing, at the cost of that much input lag. Switches itself off when the game drops below about 96% speed. See [Smoother frame timing](#smoother-frame-timing). | `presenthold=8` |
-| Steady timer | off | Makes the core's short waits end on time in Chrome on Windows. No added input lag, a little extra CPU. | `steadytimer=1` to enable |
+| Steady timer | on | Windows only. Makes the core's short waits end on time in Chrome. No added input lag, a little extra CPU. | `steadytimer=0` to disable |
 | Raster quality | Balanced | How much the software rasterizer and XFB encode are thinned. **Balanced** shades one sample per 2×2 cell; see [Raster quality](#raster-quality-fastsw). | `fastsw=1` |
 | JIT tier | Guarded | Which PPC→WASM blocks the JIT is allowed to emit. **Guarded** is the conservative set; *Mixed experimental* widens it (same as `wasmjit=2`). | `jittier=guarded` |
 | WASM JIT | on | The PPC→WASM JIT itself. Off falls back to Dolphin's `CachedInterpreter`. | `wasmjit=1` |
@@ -157,7 +157,8 @@ into it, so a bare `/` and the values above are the same run.
 
 ### Smoother frame timing
 
-`?video=wgpu&presenthold=8&steadytimer=1` evens out frames on the hardware
+The steady timer is on by default on Windows; `?video=wgpu&presenthold=8` adds
+the frame hold. Together they even out frames on the hardware
 WebGPU renderer. Share of frames shown more than 4 ms away from the ideal
 16.7 ms gap, while running at full speed on a Ryzen 9 9950X3D:
 

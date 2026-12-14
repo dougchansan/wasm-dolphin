@@ -42,6 +42,7 @@ import { instantiateDemoCore } from "./wasm/demo-core.js";
 import { createCausalTelemetry, deepMerge } from "./causal-telemetry.js";
 import { legacyTickQueueRequested } from "./presentation-pacing.js";
 import { requestedWgpuPresentHoldMs } from "./wgpu-present-hold.js";
+import { steadyTimerEnabled } from "./settings.js";
 import { requestedGpuCompletionDiagnostics } from "./gpu-completion-telemetry.js";
 import { requestedWgpuDirtyRangeProjection } from "./wgpu-dirty-range-projection.js";
 import { requestedWgpuPassPackageProjection } from "./wgpu-pass-package-projection.js";
@@ -408,7 +409,7 @@ export class EmulatorHost {
             wgpuPowerPreference: this.wgpuPowerPreference,
             wgpuAtomicPassReplay: this.wgpuAtomicPassReplay,
             wgpuPresentHoldMs: this.wgpuPresentHoldMs,
-            steadyTimer: new URLSearchParams(window.location.search).get("steadytimer") === "1",
+            steadyTimer: steadyTimerEnabled(window.location.search),
             wgpuDiagnosticQuiet: this.wgpuDiagnosticQuiet,
             wgpuProducerProfile: this.wgpuProducerProfile,
             wgpuDrawProfile: this.wgpuDrawProfile,

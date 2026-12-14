@@ -86,6 +86,6 @@ test("the worker holds before the canvas pass and the option reaches it", async 
   assert.match(host, /wgpuPresentHoldMs: this\.wgpuPresentHoldMs/);
   assert.match(page, /id="settingPresentHold"/);
   assert.match(adapter, /this\.steadyTimer && !this\.steadyTimerWorker/);
-  assert.match(host, /get\("steadytimer"\) === "1"/);
+  assert.match(host, /steadyTimer: steadyTimerEnabled\(/);
   assert.match(page, /id="settingSteadyTimer"/);
 });

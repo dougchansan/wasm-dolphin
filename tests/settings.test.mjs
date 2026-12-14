@@ -5,7 +5,8 @@ import {
   buildPlayablePresetHref,
   buildSettingsHref,
   describeSettings,
-  readSettingsFromSearch
+  readSettingsFromSearch,
+  steadyTimerEnabled
 } from "../src/settings.js";
 
 test("uses the playable startup profile when no URL settings are present", () => {
@@ -18,7 +19,7 @@ test("uses the playable startup profile when no URL settings are present", () =>
     presenter: "webgpu",
     pacing: "tick",
     presenthold: "0",
-    steadytimer: "0",
+    steadytimer: "1",
     oglproxy: "worker",
     wasmjit: "1",
     jittier: "guarded",
@@ -43,7 +44,7 @@ test("reads emulator startup settings from URL search params", () => {
     presenter: "webgpu",
     pacing: "smooth",
     presenthold: "0",
-    steadytimer: "0",
+    steadytimer: "1",
     oglproxy: "worker",
     wasmjit: "1",
     jittier: "mixed",
@@ -68,7 +69,7 @@ test("falls back to supported startup settings for unknown values", () => {
     presenter: "webgpu",
     pacing: "tick",
     presenthold: "0",
-    steadytimer: "0",
+    steadytimer: "1",
     oglproxy: "worker",
     wasmjit: "1",
     jittier: "guarded",
@@ -89,7 +90,7 @@ test("builds a minimal href by omitting playable default settings", () => {
     presenter: "webgpu",
     pacing: "tick",
     presenthold: "0",
-    steadytimer: "0",
+    steadytimer: "1",
     oglproxy: "worker",
     wasmjit: "1",
     jittier: "guarded",
@@ -112,7 +113,7 @@ test("writes explicit params when settings differ from playable defaults", () =>
     presenter: "webgl",
     pacing: "direct",
     presenthold: "0",
-    steadytimer: "0",
+    steadytimer: "1",
     oglproxy: "readback",
     wasmjit: "0",
     jittier: "mixed",
@@ -194,14 +195,21 @@ test("describes selected settings for compact display", () => {
 });
 
 test("frame smoothing settings round-trip through the URL", () => {
-  const settings = readSettingsFromSearch("?presenthold=8&steadytimer=1");
+  const settings = readSettingsFromSearch("?presenthold=8&steadytimer=0");
   assert.equal(settings.presenthold, "8");
-  assert.equal(settings.steadytimer, "1");
+  assert.equal(settings.steadytimer, "0");
   const href = buildSettingsHref("http://localhost/", settings);
   assert.match(href, /presenthold=8/);
-  assert.match(href, /steadytimer=1/);
+  assert.match(href, /steadytimer=0/);
   assert.doesNotMatch(
-    buildSettingsHref(href, { ...settings, presenthold: "0", steadytimer: "0" }),
+    buildSettingsHref(href, { ...settings, presenthold: "0", steadytimer: "1" }),
     /presenthold|steadytimer/
   );
+});
+
+test("the steady timer runs by default on Windows only", () => {
+  const windows = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/150.0";
+  assert.equal(steadyTimerEnabled("", windows), true);
+  assert.equal(steadyTimerEnabled("?steadytimer=0", windows), false);
+  assert.equal(steadyTimerEnabled("", "Mozilla/5.0 (Macintosh; Intel Mac OS X) Chrome/150.0"), false);
 });

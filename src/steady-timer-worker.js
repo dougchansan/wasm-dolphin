@@ -1,5 +1,5 @@
 // Keeps short timers running, which makes short waits in other threads end on
-// time in Chrome on Windows (`?steadytimer=1`).
+// time in Chrome on Windows (`?steadytimer=0` turns it off).
 //
 // The core paces itself with Atomics.wait. In Chrome on Windows about a
 // quarter of those short waits end more than 3 ms late, some by 15 ms, unless

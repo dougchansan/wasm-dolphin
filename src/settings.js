@@ -7,7 +7,7 @@ export const PLAYABLE_PRESET = Object.freeze({
   presenter: "webgpu",
   pacing: "tick",
   presenthold: "0",
-  steadytimer: "0",
+  steadytimer: "1",
   oglproxy: "worker",
   wasmjit: "1",
   jittier: "guarded",
@@ -28,7 +28,7 @@ const DEFAULT_SETTINGS = Object.freeze({
   presenter: "webgpu",
   pacing: "tick",
   presenthold: "0",
-  steadytimer: "0",
+  steadytimer: "1",
   oglproxy: "worker",
   wasmjit: "1",
   jittier: "guarded",
@@ -71,7 +71,7 @@ export function readSettingsFromSearch(search) {
     presenter: normalizeChoice("presenter", normalizePresenter(params.get("presenter"))),
     pacing: normalizeChoice("pacing", params.get("pacing") || DEFAULT_SETTINGS.pacing),
     presenthold: normalizeChoice("presenthold", params.get("presenthold") || DEFAULT_SETTINGS.presenthold),
-    steadytimer: params.get("steadytimer") === "1" ? "1" : DEFAULT_SETTINGS.steadytimer,
+    steadytimer: params.get("steadytimer") === "0" ? "0" : DEFAULT_SETTINGS.steadytimer,
     oglproxy: normalizeChoice("oglproxy", normalizeOglProxy(params.get("oglproxy"))),
     wasmjit: params.get("wasmjit") === "0" ? "0" : DEFAULT_SETTINGS.wasmjit,
     jittier: params.get("wasmjit") === "2" ? "mixed" : normalizeChoice("jittier", params.get("jittier") || DEFAULT_SETTINGS.jittier),
@@ -80,6 +80,11 @@ export function readSettingsFromSearch(search) {
     fastsw: normalizeChoice("fastsw", params.get("fastsw") || DEFAULT_SETTINGS.fastsw),
     metrics: params.get("metrics") === "1" ? "1" : DEFAULT_SETTINGS.metrics
   };
+}
+
+// Only Windows needs the steady timer; elsewhere it would just cost CPU.
+export function steadyTimerEnabled(search, userAgent = globalThis.navigator?.userAgent ?? "") {
+  return readSettingsFromSearch(search).steadytimer === "1" && /Windows/.test(userAgent);
 }
 
 export function buildSettingsHref(href, settings) {
