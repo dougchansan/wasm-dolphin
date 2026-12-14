@@ -17,6 +17,8 @@ test("uses the playable startup profile when no URL settings are present", () =>
     present: "full",
     presenter: "webgpu",
     pacing: "tick",
+    presenthold: "0",
+    steadytimer: "0",
     oglproxy: "worker",
     wasmjit: "1",
     jittier: "guarded",
@@ -40,6 +42,8 @@ test("reads emulator startup settings from URL search params", () => {
     present: "half",
     presenter: "webgpu",
     pacing: "smooth",
+    presenthold: "0",
+    steadytimer: "0",
     oglproxy: "worker",
     wasmjit: "1",
     jittier: "mixed",
@@ -63,6 +67,8 @@ test("falls back to supported startup settings for unknown values", () => {
     present: "full",
     presenter: "webgpu",
     pacing: "tick",
+    presenthold: "0",
+    steadytimer: "0",
     oglproxy: "worker",
     wasmjit: "1",
     jittier: "guarded",
@@ -82,6 +88,8 @@ test("builds a minimal href by omitting playable default settings", () => {
     present: "full",
     presenter: "webgpu",
     pacing: "tick",
+    presenthold: "0",
+    steadytimer: "0",
     oglproxy: "worker",
     wasmjit: "1",
     jittier: "guarded",
@@ -103,6 +111,8 @@ test("writes explicit params when settings differ from playable defaults", () =>
     present: "full",
     presenter: "webgl",
     pacing: "direct",
+    presenthold: "0",
+    steadytimer: "0",
     oglproxy: "readback",
     wasmjit: "0",
     jittier: "mixed",
@@ -180,5 +190,18 @@ test("describes selected settings for compact display", () => {
   assert.equal(
     describeSettings({ core: "upstream", video: "ogl", cpu: "dual", wasmjit: "1", jittier: "mixed", forcejit: "1" }),
     "Upstream / OGL / dual CPU / JIT mixed"
+  );
+});
+
+test("frame smoothing settings round-trip through the URL", () => {
+  const settings = readSettingsFromSearch("?presenthold=8&steadytimer=1");
+  assert.equal(settings.presenthold, "8");
+  assert.equal(settings.steadytimer, "1");
+  const href = buildSettingsHref("http://localhost/", settings);
+  assert.match(href, /presenthold=8/);
+  assert.match(href, /steadytimer=1/);
+  assert.doesNotMatch(
+    buildSettingsHref(href, { ...settings, presenthold: "0", steadytimer: "0" }),
+    /presenthold|steadytimer/
   );
 });

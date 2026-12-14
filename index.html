@@ -232,6 +232,15 @@
                               <option value="direct">Direct</option>
                               </select>
                             </label>
+                            <label title="Hardware WebGPU only. Evens out frame timing at full speed; adds up to this much input lag.">
+                              <span>Frame hold</span>
+                              <select id="settingPresentHold">
+                                <option value="0">Off</option>
+                                <option value="4">Up to 4 ms</option>
+                                <option value="8">Up to 8 ms</option>
+                                <option value="12">Up to 12 ms</option>
+                              </select>
+                            </label>
                             
                             <label>
                               <span>Raster quality</span>
@@ -259,6 +268,10 @@
                             <label class="switch-line">
                               <input id="settingForceJit" type="checkbox">
                               <span>Force JIT</span>
+                            </label>
+                            <label class="switch-line tip" data-tip="Keep frame timing accurate on Windows; uses a little extra CPU">
+                              <input id="settingSteadyTimer" type="checkbox">
+                              <span>Steady timer</span>
                             </label>
                             <label class="switch-line">
                               <input id="settingMetrics" type="checkbox">

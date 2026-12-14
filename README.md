@@ -143,6 +143,8 @@ configuration.
 | Presenter | WebGPU | Which browser API blits the finished frame onto the canvas. Falls back to *WebGL* / *Canvas 2D* where WebGPU is unavailable. | `presenter=webgpu` |
 | Frame queue | 4 frames | How many frames the paced presenter buffers before painting. Deeper is smoother but adds latency. | `queue=4` |
 | Pacing | Tick | When the canvas repaints. **Tick** paints each new frame immediately *and* re-paints the last good frame on a steady 16.7ms tick, so the canvas keeps refreshing while the rasterizer repeats frames. | `pacing=tick` |
+| Frame hold | Off | Hardware WebGPU only. Holds early frames for up to this long to even out frame timing, at the cost of that much input lag. Switches itself off when the game drops below about 96% speed. See [Smoother frame timing](#smoother-frame-timing). | `presenthold=8` |
+| Steady timer | off | Makes the core's short waits end on time in Chrome on Windows. No added input lag, a little extra CPU. | `steadytimer=1` to enable |
 | Raster quality | Balanced | How much the software rasterizer and XFB encode are thinned. **Balanced** shades one sample per 2×2 cell; see [Raster quality](#raster-quality-fastsw). | `fastsw=1` |
 | JIT tier | Guarded | Which PPC→WASM blocks the JIT is allowed to emit. **Guarded** is the conservative set; *Mixed experimental* widens it (same as `wasmjit=2`). | `jittier=guarded` |
 | WASM JIT | on | The PPC→WASM JIT itself. Off falls back to Dolphin's `CachedInterpreter`. | `wasmjit=1` |
@@ -152,6 +154,23 @@ configuration.
 
 Settings left at their default are stripped from the URL rather than written
 into it, so a bare `/` and the values above are the same run.
+
+### Smoother frame timing
+
+`?video=wgpu&presenthold=8&steadytimer=1` evens out frames on the hardware
+WebGPU renderer. Share of frames shown more than 4 ms away from the ideal
+16.7 ms gap, while running at full speed on a Ryzen 9 9950X3D:
+
+| | Both off | Steady timer | Frame hold (8 ms) | Both |
+|---|---:|---:|---:|---:|
+| Melee battle | 14–17% | 7.2% | 10.4% | 4.5% |
+| Mario Kart Wii race | 13–15% | 12.4% | 9.5% | 8.7% |
+
+Each option was switched every 10 seconds within a run to cancel out
+background load. The Mario Kart Wii figures rest on only 4–8 full-speed
+stretches each. Times are when the frame was submitted, not when the monitor
+showed it. Below full speed neither option is a fix: the frames themselves
+arrive late.
 
 Every setting is also a URL parameter, so any configuration is a shareable
 link. See [rendering modes](docs/rendering-modes.md) and

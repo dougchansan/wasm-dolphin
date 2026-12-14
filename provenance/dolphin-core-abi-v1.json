@@ -44,8 +44,8 @@
     {
       "path": "src/app.js",
       "hashMode": "lf-normalized",
-      "size": 49006,
-      "sha256": "459e0d31f33707cb0be101a0d2885df742cfb33c02892aae5f3361e46c0a019e"
+      "size": 49392,
+      "sha256": "5fcc8482584f2f05166fc115970154a7d4c55bc5382031261e4833c9576e2469"
     },
     {
       "path": "src/audio.js",
@@ -74,14 +74,14 @@
     {
       "path": "src/causal-telemetry.js",
       "hashMode": "lf-normalized",
-      "size": 68696,
-      "sha256": "e8a3799c80e542818351125822dd30cdc91db63bb7dcb1c93caf0c98d033203e"
+      "size": 68725,
+      "sha256": "b589b191b3bad9c8bc53680e1528a34dbbce7022eb0e69219b256aaee2b3342b"
     },
     {
       "path": "src/core-host.js",
       "hashMode": "lf-normalized",
-      "size": 65547,
-      "sha256": "9b40c4f53484b1cc0ba8a87d52de9d14be357cbf41e887fb9984bb9beeb3ef72"
+      "size": 65904,
+      "sha256": "08625b16a6d74fe5cda90cef1da2895afbd0eb6b48c73aeb4dc9d2c89de67c01"
     },
     {
       "path": "src/diagnostic-log-filter.js",
@@ -134,8 +134,8 @@
     {
       "path": "src/upstream-discio-worker.js",
       "hashMode": "lf-normalized",
-      "size": 617538,
-      "sha256": "681a26e5aebedf3eb054c5ca8ec5a8b66445b15873c155e30e0b62ad3e0626a0"
+      "size": 619714,
+      "sha256": "3213ea19ef2d5e9d8349aba519e2263809d053086736005415ae5ea698161e14"
     },
     {
       "path": "src/wgpu-renderer-worker-probe.js",
@@ -158,8 +158,8 @@
     {
       "path": "src/upstream-worker-adapter.js",
       "hashMode": "lf-normalized",
-      "size": 41656,
-      "sha256": "de15d26f0586ad7864472fdea784d934d63f2790993967780cccf2a7ae638aa4"
+      "size": 42140,
+      "sha256": "32be0331183a885949f80b6a459122854462fe3c7fcdfc3fad03e77f44550122"
     },
     {
       "path": "src/upstream-worker-protocol.js",

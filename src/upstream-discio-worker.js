@@ -125,6 +125,7 @@ import {
   WGPU_UPLOAD_PROBE_SCHEMA,
   createWgpuUploadProbeExecutor
 } from "./wgpu-upload-probe-executor.js";
+import { createWgpuPresentHold } from "./wgpu-present-hold.js";
 import { AudioPcmProducer } from "./audio-pcm-producer.js";
 import { installWgpuDiagnosticLogFilter } from "./diagnostic-log-filter.js";
 import {
@@ -240,6 +241,9 @@ let wgpuInputBackbufferReadbackPending = false;
 let wgpuInputVisualBaselineReady = false;
 let wgpuLastBackbufferSourceTextureId = 0;
 let wgpuAtomicPassReplay = true;
+let wgpuPresentHold = null;
+let wgpuPresentHoldTicks = null;
+let wgpuPresentHoldWakePending = false;
 let wgpuProducerProfileRequested = false;
 let wgpuProducerProfileAvailable = false;
 let wgpuDrawProfileRequested = false;
@@ -943,6 +947,7 @@ async function handleMessage(type, payload) {
         wgpuReplayBudgetMs: payload.wgpuReplayBudgetMs,
         wgpuPowerPreference: payload.wgpuPowerPreference,
         wgpuAtomicPassReplay: payload.wgpuAtomicPassReplay,
+        wgpuPresentHoldMs: payload.wgpuPresentHoldMs,
         wgpuDiagnosticQuiet: payload.wgpuDiagnosticQuiet,
         wgpuProducerProfile: payload.wgpuProducerProfile,
         wgpuDrawProfile: payload.wgpuDrawProfile,
@@ -1465,6 +1470,7 @@ async function loadCore({
   wgpuReplayBudgetMs: requestedWgpuReplayBudgetMs = 0,
   wgpuPowerPreference: requestedWgpuPowerPreference = "high-performance",
   wgpuAtomicPassReplay: requestedWgpuAtomicPassReplay = true,
+  wgpuPresentHoldMs: requestedWgpuPresentHoldMs = 0,
   wgpuDiagnosticQuiet: requestedWgpuDiagnosticQuiet = false,
   wgpuProducerProfile: requestedWgpuProducerProfile = false,
   wgpuDrawProfile: requestedWgpuDrawProfile = false,
@@ -1523,6 +1529,9 @@ async function loadCore({
   wgpuInputVisualBaselineReady = false;
   wgpuLastBackbufferSourceTextureId = 0;
   wgpuAtomicPassReplay = Boolean(requestedWgpuAtomicPassReplay);
+  wgpuPresentHold = Number(requestedWgpuPresentHoldMs) > 0
+    ? createWgpuPresentHold(Number(requestedWgpuPresentHoldMs))
+    : null;
   if (requestedWgpuPassPackageProjection && !collectMetrics) {
     throw new Error("wgpupackageprojection=1 requires metrics=1");
   }
@@ -6775,6 +6784,37 @@ function scheduleWgpuReplayPump(callback, delayMs) {
   wgpuReplayPumpTimer = setTimeout(callback, delay);
 }
 
+// Resume a held frame on time. Timers here overshoot by about a millisecond
+// and nested ones are clamped to 4 ms, so sleep short from a message task (not
+// clamped) and cover the remainder with message ticks.
+function scheduleWgpuPresentHoldWake() {
+  if (wgpuPresentHoldWakePending) return;
+  if (!wgpuPresentHoldTicks) {
+    wgpuPresentHoldTicks = new MessageChannel();
+    wgpuPresentHoldTicks.port1.onmessage = () => {
+      wgpuPresentHoldWakePending = false;
+      if (!wgpuPresentHold || !webGpuCmdRing || wgpuReplayFatal) return;
+      const remaining = wgpuPresentHold.remainingForWaiting(
+        currentWgpuReadIndex(webGpuCmdRing),
+        performance.now()
+      );
+      if (remaining === null) return;
+      if (remaining <= 0) {
+        drainWebGpuCmdRing("pump");
+        return;
+      }
+      wgpuPresentHoldWakePending = true;
+      if (remaining > 2.5) {
+        setTimeout(() => wgpuPresentHoldTicks.port2.postMessage(0), remaining - 2);
+      } else {
+        wgpuPresentHoldTicks.port2.postMessage(0);
+      }
+    };
+  }
+  wgpuPresentHoldWakePending = true;
+  wgpuPresentHoldTicks.port2.postMessage(0);
+}
+
 function cancelWgpuReplayPump() {
   if (wgpuReplayPumpTimer !== null) clearTimeout(wgpuReplayPumpTimer);
   wgpuReplayPumpTimer = null;
@@ -9628,6 +9668,7 @@ const webGpuCausalStats = {
     "record-window": 0,
     "time-budget": 0,
     "deferred-begin": 0,
+    "present-hold": 0,
     "load-fence": 0,
   },
   drainDurationBucketBoundsMs: [...WGPU_DRAIN_DURATION_BUCKET_BOUNDS_MS],
@@ -9871,6 +9912,10 @@ function drainWebGpuCmdRing(source = "presentation") {
   if (wgpuSemanticRuntimeActive) drainWgpuSemanticOwnership();
   if (wgpuUploadTransport === "mapped" && wgpuMappedCapacityBlocked &&
       wgpuMappedRemapPromises.size > 0) {
+    return;
+  }
+  if (wgpuPresentHold && !wgpuLoadFenceActive &&
+      wgpuPresentHold.isWaiting(currentWgpuReadIndex(ring), performance.now())) {
     return;
   }
   const normalizedSource = source === "pump" ? "pump" : "presentation";
@@ -10574,6 +10619,7 @@ function drainWebGpuCmdRing(source = "presentation") {
   // present and revZ is correct. Bounded so a stalled producer can't
   // wedge the ring forever.
   let deferBeginPass = false;
+  let holdPresent = false;
   let protocolPassDepth = 0;
   let budgetStopReason = null;
   while (read !== replayLimit) {
@@ -10624,6 +10670,15 @@ function drainWebGpuCmdRing(source = "presentation") {
       // budget exhausted: fall through and process with last revZ.
     } else if (op === WGPU_CMD_OP_BEGIN_PASS) {
       self._wgBpDefer = 0;
+    }
+    // Stop before the canvas pass, not at the present: submitting that pass
+    // is what lets the browser show the frame. Work before it still goes out.
+    if (wgpuPresentHold && op === WGPU_CMD_OP_BEGIN_PASS &&
+        u32[recWord + 1] === 0 &&
+        wgpuPresentHold.remainingMs(read, performance.now()) > 0) {
+      holdPresent = true;
+      scheduleWgpuPresentHoldWake();
+      break;
     }
     const retainedSemanticPayload = ring.stagedUploads?.get(read)?.data ?? null;
     const exactRetainedSemanticPayload = retainedSemanticPayload &&
@@ -13162,7 +13217,9 @@ function drainWebGpuCmdRing(source = "presentation") {
       submitEnc("drain-boundary", true);
     }
   }
-  const stopReason = deferBeginPass
+  const stopReason = holdPresent
+    ? "present-hold"
+    : deferBeginPass
     ? "deferred-begin"
     : read === write
       ? "write"

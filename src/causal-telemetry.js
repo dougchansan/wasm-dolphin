@@ -164,6 +164,7 @@ export function createCausalTelemetry(overrides = {}) {
           "record-window": 0,
           "time-budget": 0,
           "deferred-begin": 0,
+          "present-hold": 0,
           "load-fence": 0,
         },
         drainDurationBucketBoundsMs: [2, 4, 6, 8, 12, 20, 50],

@@ -109,6 +109,8 @@ const elements = {
   settingJitTier: document.querySelector("#settingJitTier"),
   settingOglProxy: document.querySelector("#settingOglProxy"),
   settingPacing: document.querySelector("#settingPacing"),
+  settingPresentHold: document.querySelector("#settingPresentHold"),
+  settingSteadyTimer: document.querySelector("#settingSteadyTimer"),
   settingMetrics: document.querySelector("#settingMetrics"),
   settingPresenter: document.querySelector("#settingPresenter"),
   settingQueue: document.querySelector("#settingQueue"),
@@ -494,6 +496,8 @@ function populateSettingsForm(settings) {
   elements.settingCpu.value = settings.cpu;
   elements.settingPresenter.value = settings.presenter;
   elements.settingPacing.value = settings.pacing;
+  elements.settingPresentHold.value = settings.presenthold;
+  elements.settingSteadyTimer.checked = settings.steadytimer === "1";
   elements.settingOglProxy.value = settings.oglproxy;
   elements.settingQueue.value = settings.queue;
   elements.settingFastSw.value = settings.fastsw;
@@ -512,6 +516,8 @@ function collectSettingsForm() {
     cpu: elements.settingCpu.value,
     presenter: elements.settingPresenter.value,
     pacing: elements.settingPacing.value,
+    presenthold: elements.settingPresentHold.value,
+    steadytimer: elements.settingSteadyTimer.checked ? "1" : "0",
     oglproxy: elements.settingOglProxy.value,
     queue: elements.settingQueue.value,
     fastsw: elements.settingFastSw.value,
