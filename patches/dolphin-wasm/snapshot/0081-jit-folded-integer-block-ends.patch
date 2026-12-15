@@ -1,0 +1,300 @@
+diff --git a/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp b/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp
+index f48cb764e2c44d0addf0fdb7d467a740bcc8026c..1909c5f654707f8cff2d80eacef50d21d8d4da3e 100644
+--- a/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp
++++ b/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp
+@@ -295,9 +295,13 @@ constexpr u32 DOLPHIN_WEB_DISABLE_WASM_FP_STATE_LOCALS = 1u << 19;
+ // Kill switch for dropping the MSR.FP test on float instructions that follow
+ // another float instruction in the same block.
+ constexpr u32 DOLPHIN_WEB_DISABLE_WASM_FP_GUARD_ELISION = 1u << 24;
+-// Kill switch for the compact fallback dispatch table. The host also reads this
+-// bit as the legacy ClearRect-off switch, so pass ?wgpuclearrect=1 with it.
++// Kill switch for the compact fallback dispatch table and the folded integer
++// block endings (every mask bit is taken, so they share one). The host also reads
++// this bit as the legacy ClearRect-off switch, so pass ?wgpuclearrect=1 with it.
+ constexpr u32 DOLPHIN_WEB_DISABLE_COMPACT_DISPATCH = 1u << 25;
++#if DOLPHIN_WEB_STATIC_EXIT_LINKS
++constexpr u32 DOLPHIN_WEB_DISABLE_INT_SEQUENCES = 1u << 25;
++#endif
+ // Kill switch for running the compiler's register save/restore helpers and the
+ // byte-copy loop natively instead of as JIT blocks.
+ constexpr u32 DOLPHIN_WEB_DISABLE_LEAF_HELPERS = 1u << 31;
+@@ -8654,6 +8658,13 @@ void CachedInterpreter::ExecuteOneBlock([[maybe_unused]] bool allow_redispatch)
+       EndBlock<false>(ppc_state, *reinterpret_cast<const EndBlockOperands<false>*>(payload));
+       break;
+     }
++#if DOLPHIN_WEB_STATIC_EXIT_LINKS
++    if (callback == AnyCallbackCast(FastIntSequence))
++    {
++      FastIntSequence(ppc_state, *reinterpret_cast<const IntSequenceOperands*>(payload));
++      break;
++    }
++#endif
+     if (callback == AnyCallbackCast(FastLeafHelper))
+     {
+       if (FastLeafHelper(ppc_state, *reinterpret_cast<const LeafHelperOperands*>(payload)))
+@@ -9840,7 +9851,7 @@ s32 CachedInterpreter::FastSystemNoop(PowerPC::PowerPCState& ppc_state,
+ }
+ 
+ template <typename T>
+-static void SetFastCompareField(PowerPC::PowerPCState& ppc_state, u32 cr_field_index, T lhs, T rhs)
++static u32 SetFastCompareField(PowerPC::PowerPCState& ppc_state, u32 cr_field_index, T lhs, T rhs)
+ {
+   u32 cr_field = PowerPC::CR_EQ;
+   if (lhs < rhs)
+@@ -9850,6 +9861,7 @@ static void SetFastCompareField(PowerPC::PowerPCState& ppc_state, u32 cr_field_i
+   if (ppc_state.GetXER_SO())
+     cr_field |= PowerPC::CR_SO;
+   ppc_state.cr.SetField(cr_field_index, cr_field);
++  return cr_field;
+ }
+ 
+ template <typename T>
+@@ -10380,6 +10392,154 @@ s32 CachedInterpreter::FastInteger(PowerPC::PowerPCState& ppc_state,
+   return sizeof(AnyCallback) + sizeof(operands);
+ }
+ 
++#if defined(__EMSCRIPTEN__) && DOLPHIN_WEB_STATIC_EXIT_LINKS
++// Fold only actual FastInteger [FastInteger] FastBranch streams, immediately before
++// their unprofiled end. Hooks, checks and special call helpers must keep their slots.
++bool CachedInterpreter::TryWriteIntSequence(u32 branch_index)
++{
++  if (branch_index < 1 || branch_index > 2 || branch_index + 1 != code_block.m_num_instructions ||
++      code_block.m_broken || HasWriteFailed() ||
++      DolphinWebHelperDisabled(DOLPHIN_WEB_DISABLE_INT_SEQUENCES) || IsDebuggingEnabled() ||
++      IsBranchWatchEnabled() || IsProfilingEnabled() || jo.memcheck)
++  {
++    return false;
++  }
++
++  constexpr std::size_t stride = sizeof(AnyCallback) + sizeof(FastInstructionOperands);
++  static_assert(sizeof(IntSequenceOperands) <= 2 * stride + sizeof(EndBlockOperands<false>));
++  u8* const begin = js.curBlock->normalEntry;
++  if (static_cast<std::size_t>(GetCodePtr() - begin) != (branch_index + 1) * stride)
++    return false;
++  for (u32 i = 0; i <= branch_index; ++i)
++  {
++    const auto tag = *reinterpret_cast<const AnyCallback*>(begin + i * stride);
++    if (tag != (i == branch_index ? AnyCallbackCast(FastBranch) : AnyCallbackCast(FastInteger)))
++      return false;
++  }
++
++  const auto instruction = [begin](u32 i) -> const FastInstructionOperands& {
++    const u8* const payload = begin + i * stride + sizeof(AnyCallback);
++    return *reinterpret_cast<const FastInstructionOperands*>(payload);
++  };
++  const auto decode_add = [](UGeckoInstruction inst) {
++    IntSequenceOperands::Add add;
++    if (inst.OPCD == 14)  // addi, including li
++    {
++      if (inst.RA)
++        add.src = inst.RA;
++      add.dst = inst.RD;
++      add.offset = inst.SIMM_16;
++    }
++    else if (inst.OPCD == 31 && inst.SUBOP10 == 444 && !inst.Rc && inst.RS == inst.RB)  // mr
++    {
++      add.src = inst.RS;
++      add.dst = inst.RA;
++    }
++    return add;
++  };
++
++  // Leave other prefixes (especially memory accesses) exactly where they were.
++  IntSequenceOperands::Add prefix;
++  if (branch_index == 2)
++    prefix = decode_add(instruction(0).inst);
++  const u32 start = prefix.dst == IntSequenceOperands::NO_REG ? branch_index - 1 : 0;
++  const auto& branch = instruction(branch_index);
++  const UGeckoInstruction br = branch.inst;
++  const UGeckoInstruction inst = instruction(branch_index - 1).inst;
++  IntSequenceOperands seq{instruction(start), branch.current_pc + 4, prefix};
++  seq.to_lr = br.OPCD == 19 && br.SUBOP10 == 16;
++  if (br.OPCD == 18 || br.hex == 0x4e800020)  // b, bl, blr
++  {
++    const auto add = decode_add(inst);
++    if (add.dst == IntSequenceOperands::NO_REG)
++      return false;
++    seq.src = add.src;
++    seq.dst = add.dst;
++    seq.immediate = u32(add.offset);
++    seq.link = br.LK;
++  }
++  else
++  {
++    // A CR-only bc/bclr must test the field just produced, without touching CTR or LR.
++    if ((br.OPCD != 16 && !seq.to_lr) || br.LK ||
++        (br.BO & (BO_DONT_CHECK_CONDITION | BO_DONT_DECREMENT_FLAG)) != BO_DONT_DECREMENT_FLAG ||
++        (br.BI >> 2) != inst.CRFD)
++    {
++      return false;
++    }
++    if (inst.OPCD == 10 || inst.OPCD == 11)
++    {
++      seq.is_signed = inst.OPCD == 11;
++      seq.immediate = seq.is_signed ? u32(inst.SIMM_16) : inst.UIMM;
++    }
++    else if (inst.OPCD == 31 && (inst.SUBOP10 == 0 || inst.SUBOP10 == 32))
++    {
++      seq.is_signed = inst.SUBOP10 == 0;
++      seq.rhs = inst.RB;
++    }
++    else
++    {
++      return false;
++    }
++    seq.src = inst.RA;
++    seq.dst = inst.CRFD;
++    seq.cr_mask = 8u >> (br.BI & 3);
++    seq.branch_if_true = (br.BO & BO_BRANCH_IF_TRUE) != 0;
++  }
++
++  // Rewind only after a complete match, before any link cells have been registered.
++  seq.end = {js.downcountAmount, js.numLoadStoreInst, js.numFloatingPointInst,
++             StaticExitLinks::Branch(br.hex, branch.current_pc)};
++  u8* const entry = begin + start * stride;
++  SetCodePtr(entry, GetWritableCodeEnd());
++  Write(FastIntSequence, seq);
++  if (!HasWriteFailed())
++  {
++    auto* const emitted = reinterpret_cast<IntSequenceOperands*>(entry + sizeof(AnyCallback));
++    RegisterStaticExitLinks(&emitted->end.links);
++  }
++  return true;
++}
++
++__attribute__((noinline)) s32 CachedInterpreter::FastIntSequence(PowerPC::PowerPCState& ppc_state,
++                                                                 const IntSequenceOperands& seq)
++{
++  // FastInteger commits its operation before testing DSI. None of the folded
++  // operations can raise one, but a pending DSI must exit after the first.
++  if (ppc_state.Exceptions & EXCEPTION_DSI) [[unlikely]]
++    return FastInteger(ppc_state, seq.first);
++
++  constexpr u8 no_reg = IntSequenceOperands::NO_REG;
++  auto& gpr = ppc_state.gpr;
++  const auto& prefix = seq.prefix;
++  if (prefix.dst != no_reg)
++    gpr[prefix.dst] = (prefix.src == no_reg ? 0 : gpr[prefix.src]) + u32(prefix.offset);
++
++  // Branch() puts the immediate destination first, even with linking disabled.
++  u32 next = seq.to_lr ? LR(ppc_state) & ~3u : seq.end.links.cells[0].pc;
++  if (seq.cr_mask)
++  {
++    const u32 lhs = gpr[seq.src];
++    const u32 rhs = seq.rhs == no_reg ? seq.immediate : gpr[seq.rhs];
++    const u32 field = seq.is_signed ? SetFastCompareField(ppc_state, seq.dst, s32(lhs), s32(rhs)) :
++                                      SetFastCompareField(ppc_state, seq.dst, lhs, rhs);
++    if (((field & seq.cr_mask) != 0) != seq.branch_if_true)
++      next = seq.fallthrough;
++    DOLPHIN_WEB_HOT_COUNT(++(seq.to_lr ? s_fast_branch_bclrx_ops : s_fast_branch_bcx_ops));
++  }
++  else
++  {
++    gpr[seq.dst] = (seq.src == no_reg ? 0 : gpr[seq.src]) + seq.immediate;
++    if (seq.link)
++      LR(ppc_state) = seq.fallthrough;
++    DOLPHIN_WEB_HOT_COUNT(++(seq.to_lr ? s_fast_branch_bclrx_ops : s_fast_branch_bx_ops));
++  }
++  DOLPHIN_WEB_HOT_COUNT(++s_fast_branch_ops);
++  ppc_state.npc = next;
++  return EndBlock<false>(ppc_state, seq.end);
++}
++#endif
++
+ static bool FastCheckFpuAvailable(PowerPC::PowerPCState& ppc_state,
+                                   PowerPC::PowerPCManager& power_pc, u32 current_pc)
+ {
+@@ -13693,6 +13853,10 @@ bool CachedInterpreter::DoJit(u32 em_address, JitBlock* b, u32 nextPC)
+       if (op.branchIsIdleLoop)
+         Write(CheckIdle, {m_system.GetCoreTiming(), js.blockStart});
+ #if DOLPHIN_WEB_STATIC_EXIT_LINKS
++#ifdef __EMSCRIPTEN__
++      if (op.canEndBlock && i == static_link_op_index && TryWriteIntSequence(i))
++        continue;
++#endif
+       if (op.canEndBlock)
+         WriteEndBlock(i == static_link_op_index ?
+                           StaticExitLinks::Branch(op.inst.hex, op.address) :
+diff --git a/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.h b/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.h
+index c76d971a2c9f2dabc0aa7dc383959974a9f9be8d..505d9da110a4f520a76a2be450c14ad15da41eda 100644
+--- a/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.h
++++ b/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.h
+@@ -88,6 +88,12 @@ private:
+   bool TryWriteDcbxLoop(u32 index, PowerPC::PowerPCManager& power_pc);
+ 
+ #ifdef __EMSCRIPTEN__
++#if DOLPHIN_WEB_STATIC_EXIT_LINKS
++  struct IntSequenceOperands;
++  bool TryWriteIntSequence(u32 branch_index);
++  static s32 FastIntSequence(PowerPC::PowerPCState& ppc_state, const IntSequenceOperands& operands);
++  static s32 FastIntSequence(std::ostream& stream, const IntSequenceOperands& operands);
++#endif
+   bool TryWriteWasmBlock(u32 nextPC);
+   static void MaybeBuildWasmBatch();
+   static void ResetWasmBatches();
+@@ -358,6 +364,34 @@ struct CachedInterpreter::CheckIdleOperands
+ };
+ 
+ #ifdef __EMSCRIPTEN__
++#if DOLPHIN_WEB_STATIC_EXIT_LINKS
++struct CachedInterpreter::IntSequenceOperands
++{
++  static constexpr u8 NO_REG = 32;
++
++  struct Add
++  {
++    u8 src = NO_REG;
++    u8 dst = NO_REG;
++    s16 offset = 0;
++  };
++
++  FastInstructionOperands first;  // Original first folded instruction for a pending DSI.
++  u32 fallthrough;
++  Add prefix;
++  u32 immediate = 0;
++  u8 src = NO_REG;
++  u8 dst = 0;  // GPR for adds and moves, CR field for compares.
++  u8 rhs = NO_REG;
++  u8 cr_mask = 0;  // Zero for an unconditional exit.
++  bool is_signed = false;
++  bool branch_if_true = false;
++  bool to_lr = false;
++  bool link = false;
++  EndBlockOperands<false> end{};
++};
++#endif
++
+ struct CachedInterpreter::WasmBlockOperands
+ {
+   s32 handle;
+diff --git a/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter_Disassembler.cpp b/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter_Disassembler.cpp
+index 8042788a3337e247f1227b33677b0f19c89302db..7e060085164b6d34021f12304e09bb7393225de0 100644
+--- a/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter_Disassembler.cpp
++++ b/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter_Disassembler.cpp
+@@ -317,6 +317,16 @@ s32 CachedInterpreter::FastDcbxLoop(std::ostream& stream, const DcbxLoopOperands
+ }
+ 
+ #ifdef __EMSCRIPTEN__
++#if DOLPHIN_WEB_STATIC_EXIT_LINKS
++s32 CachedInterpreter::FastIntSequence(std::ostream& stream, const IntSequenceOperands& operands)
++{
++  fmt::println(stream, "FastIntSequence(current_pc=0x{:08x}, branch_pc=0x{:08x}, compare={})",
++               operands.first.current_pc, operands.fallthrough - 4, operands.cr_mask != 0);
++  EndBlock<false>(stream, operands.end);
++  return sizeof(AnyCallback) + sizeof(operands);
++}
++#endif
++
+ s32 CachedInterpreter::RunWasmBlock(std::ostream& stream, const WasmBlockOperands& operands)
+ {
+   fmt::println(stream, "RunWasmBlock(handle={}, next_pc=0x{:08x})", operands.handle,
+@@ -377,6 +387,9 @@ std::size_t CachedInterpreter::Disassemble(const JitBlock& block, std::ostream&
+       LOOKUP_KV(CachedInterpreter::FastDcbxLoop),
+ #ifdef __EMSCRIPTEN__
+       LOOKUP_KV(CachedInterpreter::RunWasmBlock),
++#if DOLPHIN_WEB_STATIC_EXIT_LINKS
++      LOOKUP_KV(CachedInterpreter::FastIntSequence),
++#endif
+ #endif
+   });
+ 
