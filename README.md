@@ -373,6 +373,7 @@ same build with its disable bit on vs off:
 | 0079 | Register save/restore helpers and byte copies run natively | `0x80000000` | +1.9% | 12 of 12 |
 | 0080 | Next JIT block looked up in a compact table first | `0x02000000` with `wgpuclearrect=1` | +4.7% | 12 of 12 |
 | 0081 | Short integer block endings run as one callback | (shares bit 25; measured with a temporary switch) | +3.5% | 12 of 12 |
+| 0082 | Float memory checked with one guard, MEM1 tested first | (shares bit 25; measured with a temporary switch) | +2.0% to +2.9% | 31 of 44 |
 | 0080 + 0081 | `DISABLE=0x02000000` with `wgpuclearrect=1` vs default | — | +9.2% | 12 of 12 |
 | 0076 + 0077 | `DISABLE=0x10040000` vs default | — | +8.7% | 8 of 10 |
 
