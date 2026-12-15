@@ -375,6 +375,7 @@ same build with its disable bit on vs off:
 | 0081 | Short integer block endings run as one callback | (shares bit 25; measured with a temporary switch) | +3.5% | 12 of 12 |
 | 0082 | Float memory checked with one guard, MEM1 tested first | (shares bit 25; measured with a temporary switch) | +2.0% to +2.9% | 31 of 44 |
 | 0083 | Integer CR fields written once and forwarded to the next branch | (shares bit 25; measured with a temporary switch) | +1.0% to +2.7% | 43 of 60 |
+| 0084 | Plain integer loads and stores skip runtime form decoding | (shares bit 25; measured with a temporary switch) | +0.6% to +2.3% | 45 of 60 |
 | 0080 + 0081 | `DISABLE=0x02000000` with `wgpuclearrect=1` vs default | — | +9.2% | 12 of 12 |
 | 0076 + 0077 | `DISABLE=0x10040000` vs default | — | +8.7% | 8 of 10 |
 
