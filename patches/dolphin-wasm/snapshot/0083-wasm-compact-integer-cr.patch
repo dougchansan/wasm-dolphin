@@ -1,0 +1,166 @@
+diff --git a/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp b/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp
+index cdf6a37b7ba04b0be989b312a62254d50c4efed8..b93aadf6e7168fd1915fcb114a450f82b10963d5 100644
+--- a/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp
++++ b/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp
+@@ -298,13 +298,15 @@ constexpr u32 DOLPHIN_WEB_DISABLE_WASM_FP_GUARD_ELISION = 1u << 24;
+ // One combined guard and a MEM1-first bank select for float memory (bit 25, below).
+ constexpr u32 DOLPHIN_WEB_DISABLE_WASM_FP_MEM_SELECT = 1u << 25;
+ // Kill switch for the compact fallback dispatch table, the folded integer
+-// block endings and the float memory bank select (every mask bit is taken, so
+-// they share one). The host also reads
++// block endings, the float memory bank select and the compact integer CR writes
++// (every mask bit is taken, so they share one). The host also reads
+ // this bit as the legacy ClearRect-off switch, so pass ?wgpuclearrect=1 with it.
+ constexpr u32 DOLPHIN_WEB_DISABLE_COMPACT_DISPATCH = 1u << 25;
+ #if DOLPHIN_WEB_STATIC_EXIT_LINKS
+ constexpr u32 DOLPHIN_WEB_DISABLE_INT_SEQUENCES = 1u << 25;
+ #endif
++// One-copy integer CR writes, forwarded to an adjacent bc (bit 25, above).
++constexpr u32 DOLPHIN_WEB_DISABLE_WASM_COMPACT_CR = 1u << 25;
+ // Kill switch for running the compiler's register save/restore helpers and the
+ // byte-copy loop natively instead of as JIT blocks.
+ constexpr u32 DOLPHIN_WEB_DISABLE_LEAF_HELPERS = 1u << 31;
+@@ -3152,11 +3154,59 @@ void EmitStoreCrField(std::vector<u8>& body, const WasmStateLayout& layout, u32
+   EmitStateStoreU32Suffix(body, field_offset + sizeof(u32));
+ }
+ 
++// Only an unconditional integer CR write can forward its table offset to the
++// very next instruction. Local 7 is otherwise scratch, including in FP memory ops.
++constexpr u32 WASM_CR_OFFSET_LOCAL = 7;
++static thread_local std::optional<u32> s_wasm_cr_field;
++
++bool TryEmitCompactIntegerCompare(std::vector<u8>& body, const WasmStateLayout& layout, u32 field,
++                                  bool is_signed)
++{
++  if (DolphinWebHelperDisabled(DOLPHIN_WEB_DISABLE_WASM_COMPACT_CR))
++    return false;
++
++  // Consume lhs, rhs. Select byte offsets into the core's immutable CR table,
++  // so the entire internal field (including its non-flag bits) matches SetField.
++  EmitLocalSet(body, 2);
++  EmitLocalSet(body, 1);
++  EmitStateStoreU32Prefix(body);
++  EmitI32Const(body, PowerPC::CR_LT * sizeof(u64));
++  EmitI32Const(body, PowerPC::CR_GT * sizeof(u64));
++  EmitI32Const(body, PowerPC::CR_EQ * sizeof(u64));
++  EmitLocalGet(body, 1);
++  EmitLocalGet(body, 2);
++  body.push_back(is_signed ? 0x4a : 0x4b);  // i32.gt_s / i32.gt_u
++  body.push_back(0x1b);                     // select GT or EQ
++  EmitLocalGet(body, 1);
++  EmitLocalGet(body, 2);
++  body.push_back(is_signed ? 0x48 : 0x49);  // i32.lt_s / i32.lt_u
++  body.push_back(0x1b);                     // select LT or the previous result
++
++  EmitStateLoadU8(body, layout.xer_so_ov_offset);
++  EmitI32Const(body, 2);
++  body.push_back(0x71);
++  EmitI32Const(body, 2);  // XER.SO is bit 1, table offset bit 3
++  body.push_back(0x74);
++  body.push_back(0x72);
++  body.push_back(0x22);  // local.tee
++  EmitU32Leb(body, WASM_CR_OFFSET_LOCAL);
++
++  const auto* table = PowerPC::ConditionRegister::s_crTable.data();
++  body.push_back(0x29);  // i64.load
++  body.push_back(0x03);
++  EmitU32Leb(body, static_cast<u32>(reinterpret_cast<std::uintptr_t>(table)));
++  EmitStateStoreI64Suffix(body, CrFieldOffset(layout, field));
++  s_wasm_cr_field = field;
++  return true;
++}
++
+ void EmitCompareImmediate(std::vector<u8>& body, const WasmStateLayout& layout,
+                           UGeckoInstruction inst, bool is_signed)
+ {
+   EmitStateLoadU32(body, GprOffset(layout, inst.RA));
+   EmitI32Const(body, is_signed ? static_cast<u32>(static_cast<s32>(inst.SIMM_16)) : inst.UIMM);
++  if (TryEmitCompactIntegerCompare(body, layout, inst.CRFD, is_signed))
++    return;
+   body.push_back(is_signed ? 0x48 : 0x49);
+   body.push_back(0x04);
+   body.push_back(0x40);
+@@ -3178,6 +3228,8 @@ void EmitUpdateCr0FromLocal(std::vector<u8>& body, const WasmStateLayout& layout
+ {
+   EmitLocalGet(body, local_index);
+   EmitI32Const(body, 0);
++  if (TryEmitCompactIntegerCompare(body, layout, 0, true))
++    return;
+   body.push_back(0x48);
+   body.push_back(0x04);
+   body.push_back(0x40);
+@@ -3228,6 +3280,8 @@ void EmitCompareRegister(std::vector<u8>& body, const WasmStateLayout& layout,
+ {
+   EmitStateLoadU32(body, GprOffset(layout, inst.RA));
+   EmitStateLoadU32(body, GprOffset(layout, inst.RB));
++  if (TryEmitCompactIntegerCompare(body, layout, inst.CRFD, is_signed))
++    return;
+   body.push_back(is_signed ? 0x48 : 0x49);
+   body.push_back(0x04);
+   body.push_back(0x40);
+@@ -3560,12 +3614,30 @@ void EmitRfi(std::vector<u8>& body, const WasmStateLayout& layout, const PPCAnal
+ }
+ 
+ void EmitConditionalBranch(std::vector<u8>& body, const WasmStateLayout& layout,
+-                           const PPCAnalyst::CodeOp& op)
++                           const PPCAnalyst::CodeOp& op, std::optional<u32> cr_field)
+ {
+   const UGeckoInstruction inst = op.inst;
+   const u32 ctr_offset = SprOffset(layout, SPR_CTR);
+   const u32 lr_offset = SprOffset(layout, SPR_LR);
+ 
++  const u32 displacement = static_cast<u32>(static_cast<s32>(static_cast<s16>(inst.BD << 2)));
++  const u32 destination = inst.AA_2 ? displacement : op.address + displacement;
++  if (cr_field == (inst.BI >> 2) && !inst.LK_2 &&
++      (inst.BO & (BO_DONT_CHECK_CONDITION | BO_DONT_DECREMENT_FLAG)) == BO_DONT_DECREMENT_FLAG)
++  {
++    // No CTR or LR side effects. Use the PPC bit directly, before any scratch reuse.
++    const bool on_set = (inst.BO & BO_BRANCH_IF_TRUE) != 0;
++    EmitStateStoreU32Prefix(body);
++    EmitI32Const(body, on_set ? destination : op.address + 4);
++    EmitI32Const(body, on_set ? op.address + 4 : destination);
++    EmitLocalGet(body, WASM_CR_OFFSET_LOCAL);
++    EmitI32Const(body, (PowerPC::CR_LT >> (inst.BI & 3)) * sizeof(u64));
++    body.push_back(0x71);
++    body.push_back(0x1b);  // select
++    EmitStateStoreU32Suffix(body, layout.npc_offset);
++    return;
++  }
++
+   if ((inst.BO & BO_DONT_DECREMENT_FLAG) == 0)
+   {
+     EmitStateStoreU32Prefix(body);
+@@ -3612,8 +3684,6 @@ void EmitConditionalBranch(std::vector<u8>& body, const WasmStateLayout& layout,
+     EmitStateStoreU32Suffix(body, lr_offset);
+   }
+ 
+-  const u32 displacement = static_cast<u32>(static_cast<s32>(static_cast<s16>(inst.BD << 2)));
+-  const u32 destination = inst.AA_2 ? displacement : op.address + displacement;
+   EmitStateStoreU32Prefix(body);
+   EmitI32Const(body, destination);
+   EmitStateStoreU32Suffix(body, layout.npc_offset);
+@@ -6111,6 +6181,7 @@ bool EmitWasmSupportedIntegerInstruction(std::vector<u8>& body, const WasmStateL
+                                          const PPCAnalyst::CodeOp& op, u32 downcount)
+ {
+   const UGeckoInstruction inst = op.inst;
++  const auto previous_cr_field = std::exchange(s_wasm_cr_field, std::nullopt);
+ 
+ #ifdef DOLPHIN_WEB_DISABLE_FASTFP
+   if ((op.opinfo->flags & FL_USE_FPU) != 0)
+@@ -6448,7 +6519,7 @@ bool EmitWasmSupportedIntegerInstruction(std::vector<u8>& body, const WasmStateL
+     return true;
+ 
+   case 16:  // bcx
+-    EmitConditionalBranch(body, layout, op);
++    EmitConditionalBranch(body, layout, op, previous_cr_field);
+     return true;
+ 
+   case 18:  // bx
+@@ -8441,6 +8512,7 @@ std::vector<u8> BuildWasmCachedInterpreterBlockBody(std::span<const PPCAnalyst::
+     }
+   }
+ 
++  s_wasm_cr_field.reset();
+   u32 downcount = 0;
+   for (const PPCAnalyst::CodeOp& op : ops)
+   {
