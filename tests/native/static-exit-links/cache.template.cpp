@@ -63,6 +63,10 @@ public:
   void LinkBlockExits(JitBlock& block); void LinkBlock(JitBlock& block); void UnlinkBlock(const JitBlock& block);
   virtual void DestroyBlock(JitBlock& block);
   void EraseSingleBlock(const JitBlock& block); void ErasePhysicalRange(u32 address, u32 length);
+  void SetFallbackBlock(size_t index, JitBlock* block);
+  // The compact table always misses here, so dispatch goes through Dispatch().
+  void SetCompactDispatchEnabled(bool) {}
+  const u8* LookupCompactEntry(u32, CPUEmuFeatureFlags) const { return nullptr; }
   virtual void WriteLinkBlock(const JitBlock::LinkData&, const JitBlock*) = 0;
   virtual void WriteDestroyBlock(const JitBlock&) = 0;
   JitBlock& Add(u32 pc, u32 features, u8* begin, u8* end, bool profile = false) {
