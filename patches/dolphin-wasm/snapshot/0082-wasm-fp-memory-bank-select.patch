@@ -1,0 +1,326 @@
+diff --git a/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp b/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp
+index 1909c5f654707f8cff2d80eacef50d21d8d4da3e..cdf6a37b7ba04b0be989b312a62254d50c4efed8 100644
+--- a/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp
++++ b/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp
+@@ -295,8 +295,11 @@ constexpr u32 DOLPHIN_WEB_DISABLE_WASM_FP_STATE_LOCALS = 1u << 19;
+ // Kill switch for dropping the MSR.FP test on float instructions that follow
+ // another float instruction in the same block.
+ constexpr u32 DOLPHIN_WEB_DISABLE_WASM_FP_GUARD_ELISION = 1u << 24;
+-// Kill switch for the compact fallback dispatch table and the folded integer
+-// block endings (every mask bit is taken, so they share one). The host also reads
++// One combined guard and a MEM1-first bank select for float memory (bit 25, below).
++constexpr u32 DOLPHIN_WEB_DISABLE_WASM_FP_MEM_SELECT = 1u << 25;
++// Kill switch for the compact fallback dispatch table, the folded integer
++// block endings and the float memory bank select (every mask bit is taken, so
++// they share one). The host also reads
+ // this bit as the legacy ClearRect-off switch, so pass ?wgpuclearrect=1 with it.
+ constexpr u32 DOLPHIN_WEB_DISABLE_COMPACT_DISPATCH = 1u << 25;
+ #if DOLPHIN_WEB_STATIC_EXIT_LINKS
+@@ -2649,6 +2652,7 @@ struct WasmStateLayout
+   u32 l1_size;
+   u32 exram_base = 0;
+   u32 exram_size_real = 0;
++  u32 ram_address_local = 0;  // Nonzero only inside a checked FP RAM arm.
+ };
+ 
+ constexpr u32 WASM_IMPORT_FASTCHECK_GPFIFO_INDEX = 14;
+@@ -3839,6 +3843,11 @@ void EmitRamOffset(std::vector<u8>& body)
+ 
+ void EmitRamAddress(std::vector<u8>& body, const WasmStateLayout& layout)
+ {
++  if (layout.ram_address_local != 0)
++  {
++    EmitLocalGet(body, layout.ram_address_local);
++    return;
++  }
+   if (UseMem2Direct(layout, 1))
+   {
+     // Masked offsets at or above 0x10000000 are MEM2.
+@@ -4893,6 +4902,107 @@ void EmitMsrFpEnabledBigEndian(std::vector<u8>& body, const WasmStateLayout& lay
+   body.push_back(0x71);
+ }
+ 
++// For direct FP memory, fold the state tests into one equality. Only bits
++// required to be zero overlap (LE and bit 0 of the EA or store type).
++void EmitCheckedFpRamOffset(std::vector<u8>& body, const WasmStateLayout& layout,
++                            UGeckoInstruction inst, bool paired, u32 bytes)
++{
++  constexpr u32 fp = 1u << 13;
++  constexpr u32 high = 1u << 31;
++  u32 expected = fp;
++  EmitRamOffset(body);
++  EmitI32Const(body, 0xffffffff);
++  EmitStateLoadU32(body, layout.msr_offset);
++  EmitI32Const(body, fp | 1u);
++  body.push_back(0x71);
++  if (paired)
++  {
++    const bool store = inst.OPCD == 60 || inst.OPCD == 61;
++    EmitStateLoadU32(body, SprOffset(layout, SPR_HID2));
++    EmitI32Const(body, high);  // LSQE
++    body.push_back(0x71);
++    body.push_back(0x72);
++    EmitStateLoadU32(body, SprOffset(layout, SPR_GQR0 + inst.I));
++    EmitI32Const(body, store ? 7u : (7u << 16));  // Float ignores scale.
++    body.push_back(0x71);
++    expected |= high;
++  }
++  else
++  {
++    // Scalars require word alignment. Only doubles also require EA bit 31.
++    const u32 required = bytes == sizeof(u64) ? high : 0;
++    EmitLocalGet(body, 1);
++    EmitI32Const(body, required | 3u);
++    body.push_back(0x71);
++    expected |= required;
++  }
++  body.push_back(0x72);
++  EmitI32Const(body, expected);
++  body.push_back(0x46);
++  body.push_back(0x1b);  // select the masked offset or a miss in both banks
++}
++
++template <typename Guard, typename Direct, typename Slow>
++void EmitFpRamPaths(std::vector<u8>& body, const WasmStateLayout& layout,
++                    UGeckoInstruction inst, bool paired, u32 bytes, Guard guard, Direct direct,
++                    Slow slow)
++{
++  // Keep the old path for a single bank, overlapping banks or unusual sizes.
++  constexpr u32 mem2 = 0x10000000;
++  if (DolphinWebHelperDisabled(DOLPHIN_WEB_DISABLE_WASM_FP_MEM_SELECT) ||
++      DolphinWebHelperDisabled(DOLPHIN_WEB_DISABLE_WASM_MERGED_FP_GUARDS) ||
++      !UseMem2Direct(layout, bytes) || layout.ram_size_real < bytes ||
++      layout.ram_size_real > mem2 || layout.exram_size_real > 0x40000000 - mem2)
++  {
++    guard();
++    body.push_back(0x04);
++    body.push_back(0x40);
++    direct(layout);
++    body.push_back(0x05);
++    slow();
++    body.push_back(0x0b);
++    return;
++  }
++
++  // Keep the original EA in local 1. Scratch i32 local 7 holds the checked
++  // offset, then the host address for all lanes of just this instruction.
++  constexpr u32 address = 7;
++  body.push_back(0x02);  // block $done
++  body.push_back(0x40);
++  EmitCheckedFpRamOffset(body, layout, inst, paired, bytes);
++  body.push_back(0x22);  // local.tee
++  EmitU32Leb(body, address);
++  EmitI32Const(body, layout.ram_size_real - bytes);
++  body.push_back(0x4d);  // i32.le_u
++  body.push_back(0x04);  // if (result i32), with MEM1 hinted by FindColdElseIfs
++  body.push_back(0x7f);
++  EmitLocalGet(body, address);
++  EmitI32Const(body, layout.ram_base);
++  body.push_back(0x6a);
++  body.push_back(0x05);
++  EmitLocalGet(body, address);
++  EmitI32Const(body, layout.exram_base - mem2);
++  body.push_back(0x6a);
++  EmitLocalGet(body, address);
++  EmitI32Const(body, mem2);
++  body.push_back(0x6b);
++  EmitI32Const(body, layout.exram_size_real - bytes);
++  body.push_back(0x4d);
++  body.push_back(0x0d);  // br_if 0 returns the MEM2 address from the if
++  EmitU32Leb(body, 0);
++  body.push_back(0x1a);  // drop the unused address on a miss
++  slow();
++  body.push_back(0x0c);  // br $done
++  EmitU32Leb(body, 1);
++  body.push_back(0x0b);
++
++  EmitLocalSet(body, address);
++  WasmStateLayout ram = layout;
++  ram.ram_address_local = address;
++  direct(ram);
++  body.push_back(0x0b);
++}
++
+ void EmitAlignedFloatFastPathCondition(std::vector<u8>& body, const WasmStateLayout& layout,
+                                        bool l1_cache, u32 bytes = sizeof(u32))
+ {
+@@ -5021,20 +5131,10 @@ void EmitDirectStfdToL1(std::vector<u8>& body, const WasmStateLayout& layout,
+   EmitStoreU32BigEndianToL1AddressOffset(body, layout, sizeof(u32));
+ }
+ 
+-void EmitFloatLoadStore(std::vector<u8>& body, const WasmStateLayout& layout,
+-                        const PPCAnalyst::CodeOp& op, u32 downcount, bool load, bool update)
++void EmitFloatLoadStoreSlow(std::vector<u8>& body, const WasmStateLayout& layout,
++                            const PPCAnalyst::CodeOp& op, u32 downcount, bool load)
+ {
+   const UGeckoInstruction inst = op.inst;
+-
+-  EmitAlignedFloatFastPathCondition(body, layout, false);
+-  body.push_back(0x04);
+-  body.push_back(0x40);
+-  if (load)
+-    EmitDirectLfs(body, layout, inst, false);
+-  else
+-    EmitDirectStfs(body, layout, inst, false);
+-
+-  body.push_back(0x05);
+   EmitAlignedFloatFastPathCondition(body, layout, true);
+   body.push_back(0x04);
+   body.push_back(0x40);
+@@ -5059,7 +5159,22 @@ void EmitFloatLoadStore(std::vector<u8>& body, const WasmStateLayout& layout,
+   body.push_back(0x0b);
+   if (!load)
+     body.push_back(0x0b);
+-  body.push_back(0x0b);
++}
++
++void EmitFloatLoadStore(std::vector<u8>& body, const WasmStateLayout& layout,
++                        const PPCAnalyst::CodeOp& op, u32 downcount, bool load, bool update)
++{
++  const UGeckoInstruction inst = op.inst;
++
++  const auto direct = [&](const WasmStateLayout& ram) {
++    if (load)
++      EmitDirectLfs(body, ram, inst, false);
++    else
++      EmitDirectStfs(body, ram, inst, false);
++  };
++  EmitFpRamPaths(body, layout, inst, false, sizeof(u32),
++                 [&] { EmitAlignedFloatFastPathCondition(body, layout, false); }, direct,
++                 [&] { EmitFloatLoadStoreSlow(body, layout, op, downcount, load); });
+ 
+   if (update)
+   {
+@@ -5085,21 +5200,20 @@ void EmitLfdLoad(std::vector<u8>& body, const WasmStateLayout& layout,
+ {
+   const UGeckoInstruction inst = op.inst;
+ 
+-  EmitHighMem1FloatCondition(body, layout, sizeof(u64));
+-  body.push_back(0x04);
+-  body.push_back(0x40);
+-  EmitDirectLfdFromRam(body, layout, inst);
+-
+-  body.push_back(0x05);
+-  EmitAlignedFloatFastPathCondition(body, layout, true, sizeof(u64));
+-  body.push_back(0x04);
+-  body.push_back(0x40);
+-  EmitDirectLfdFromL1(body, layout, inst);
++  const auto slow = [&] {
++    EmitAlignedFloatFastPathCondition(body, layout, true, sizeof(u64));
++    body.push_back(0x04);
++    body.push_back(0x40);
++    EmitDirectLfdFromL1(body, layout, inst);
+ 
+-  body.push_back(0x05);
+-  EmitLfdImportCall(body, inst, op.address, downcount);
+-  body.push_back(0x0b);
+-  body.push_back(0x0b);
++    body.push_back(0x05);
++    EmitLfdImportCall(body, inst, op.address, downcount);
++    body.push_back(0x0b);
++  };
++  EmitFpRamPaths(body, layout, inst, false, sizeof(u64),
++                 [&] { EmitHighMem1FloatCondition(body, layout, sizeof(u64)); },
++                 [&](const WasmStateLayout& ram) { EmitDirectLfdFromRam(body, ram, inst); },
++                 slow);
+ 
+   if (update)
+   {
+@@ -5114,21 +5228,20 @@ void EmitStfdStore(std::vector<u8>& body, const WasmStateLayout& layout,
+ {
+   const UGeckoInstruction inst = op.inst;
+ 
+-  EmitHighMem1FloatCondition(body, layout, sizeof(u64));
+-  body.push_back(0x04);
+-  body.push_back(0x40);
+-  EmitDirectStfdToRam(body, layout, inst);
+-
+-  body.push_back(0x05);
+-  EmitAlignedFloatFastPathCondition(body, layout, true, sizeof(u64));
+-  body.push_back(0x04);
+-  body.push_back(0x40);
+-  EmitDirectStfdToL1(body, layout, inst);
++  const auto slow = [&] {
++    EmitAlignedFloatFastPathCondition(body, layout, true, sizeof(u64));
++    body.push_back(0x04);
++    body.push_back(0x40);
++    EmitDirectStfdToL1(body, layout, inst);
+ 
+-  body.push_back(0x05);
+-  EmitFpCall(body, op, downcount);
+-  body.push_back(0x0b);
+-  body.push_back(0x0b);
++    body.push_back(0x05);
++    EmitFpCall(body, op, downcount);
++    body.push_back(0x0b);
++  };
++  EmitFpRamPaths(body, layout, inst, false, sizeof(u64),
++                 [&] { EmitHighMem1FloatCondition(body, layout, sizeof(u64)); },
++                 [&](const WasmStateLayout& ram) { EmitDirectStfdToRam(body, ram, inst); },
++                 slow);
+ 
+   if (update)
+   {
+@@ -5780,20 +5893,9 @@ void EmitStorePsqU8Scale61(std::vector<u8>& body, const WasmStateLayout& layout,
+     EmitStorePsqU8Scale61Lane(body, layout, inst.RS, 1, sizeof(u8));
+ }
+ 
+-void EmitPairedQuantizedFloatMemory(std::vector<u8>& body, const WasmStateLayout& layout,
+-                                    const PPCAnalyst::CodeOp& op, u32 downcount)
++void EmitPsqFloatRam(std::vector<u8>& body, const WasmStateLayout& layout,
++                     UGeckoInstruction inst, bool load, bool update)
+ {
+-  const UGeckoInstruction inst = op.inst;
+-  const bool load = inst.OPCD == 56 || inst.OPCD == 57;
+-  const bool update = inst.OPCD == 57 || inst.OPCD == 61;
+-
+-  EmitEffectiveAddress12(body, layout, inst, update);
+-  EmitLocalSet(body, 1);
+-
+-  EmitPsqFloatFastPathCondition(body, layout, inst, !load);
+-  body.push_back(0x04);
+-  body.push_back(0x40);
+-
+   if (load)
+   {
+     EmitLoadPsqFloatLane(body, layout, inst.RD, 0, 0);
+@@ -5821,8 +5923,12 @@ void EmitPairedQuantizedFloatMemory(std::vector<u8>& body, const WasmStateLayout
+     EmitLocalGet(body, 1);
+     EmitStateStoreU32Suffix(body, GprOffset(layout, inst.RA));
+   }
++}
+ 
+-  body.push_back(0x05);
++void EmitPsqSlow(std::vector<u8>& body, const WasmStateLayout& layout,
++                 const PPCAnalyst::CodeOp& op, u32 downcount, bool load, bool update)
++{
++  const UGeckoInstruction inst = op.inst;
+   if (!load)
+   {
+     EmitPsqGatherPipeFloatStoreCondition(body, layout, inst);
+@@ -5874,7 +5980,24 @@ void EmitPairedQuantizedFloatMemory(std::vector<u8>& body, const WasmStateLayout
+   body.push_back(0x0b);
+   if (!load)
+     body.push_back(0x0b);
+-  body.push_back(0x0b);
++}
++
++void EmitPairedQuantizedFloatMemory(std::vector<u8>& body, const WasmStateLayout& layout,
++                                    const PPCAnalyst::CodeOp& op, u32 downcount)
++{
++  const UGeckoInstruction inst = op.inst;
++  const bool load = inst.OPCD == 56 || inst.OPCD == 57;
++  const bool update = inst.OPCD == 57 || inst.OPCD == 61;
++
++  EmitEffectiveAddress12(body, layout, inst, update);
++  EmitLocalSet(body, 1);
++
++  const auto direct = [&](const WasmStateLayout& ram) {
++    EmitPsqFloatRam(body, ram, inst, load, update);
++  };
++  EmitFpRamPaths(body, layout, inst, true, inst.W ? sizeof(u32) : sizeof(u64),
++                 [&] { EmitPsqFloatFastPathCondition(body, layout, inst, !load); }, direct,
++                 [&] { EmitPsqSlow(body, layout, op, downcount, load, update); });
+ }
+ 
+ void EmitDcbz(std::vector<u8>& body, const WasmStateLayout& layout, const PPCAnalyst::CodeOp& op,
