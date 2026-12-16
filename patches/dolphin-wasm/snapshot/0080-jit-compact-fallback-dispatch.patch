@@ -1,0 +1,184 @@
+diff --git a/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp b/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp
+index fa367fb88d34911d5ab3188620ff054c012a5f5f..f48cb764e2c44d0addf0fdb7d467a740bcc8026c 100644
+--- a/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp
++++ b/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp
+@@ -295,6 +295,9 @@ constexpr u32 DOLPHIN_WEB_DISABLE_WASM_FP_STATE_LOCALS = 1u << 19;
+ // Kill switch for dropping the MSR.FP test on float instructions that follow
+ // another float instruction in the same block.
+ constexpr u32 DOLPHIN_WEB_DISABLE_WASM_FP_GUARD_ELISION = 1u << 24;
++// Kill switch for the compact fallback dispatch table. The host also reads this
++// bit as the legacy ClearRect-off switch, so pass ?wgpuclearrect=1 with it.
++constexpr u32 DOLPHIN_WEB_DISABLE_COMPACT_DISPATCH = 1u << 25;
+ // Kill switch for running the compiler's register save/restore helpers and the
+ // byte-copy loop natively instead of as JIT blocks.
+ constexpr u32 DOLPHIN_WEB_DISABLE_LEAF_HELPERS = 1u << 31;
+@@ -8589,6 +8592,12 @@ void CachedInterpreter::ExecuteOneBlock([[maybe_unused]] bool allow_redispatch)
+   const bool redispatch_enabled =
+       allow_redispatch && !DolphinWebHelperDisabled(DOLPHIN_WEB_DISABLE_BLOCK_REDISPATCH) &&
+       !s_ppc_block_profile_enabled;
++#if DOLPHIN_WEB_STATIC_EXIT_LINKS
++  // Enabling copies the whole fallback map, so a block installed above is not missed.
++  const bool compact_dispatch =
++      redispatch_enabled && !DolphinWebHelperDisabled(DOLPHIN_WEB_DISABLE_COMPACT_DISPATCH);
++  m_block_cache.SetCompactDispatchEnabled(compact_dispatch);
++#endif
+ #endif
+ #ifdef __EMSCRIPTEN__
+   bool profile_block = false;
+@@ -8867,8 +8876,13 @@ void CachedInterpreter::ExecuteOneBlock([[maybe_unused]] bool allow_redispatch)
+       const auto static_link_result = static_link_scope.Resolve(
+           &m_block_cache, &ppc_state, m_block_cache.StaticLinkEpoch(),
+           static_cast<u32>(ppc_state.feature_flags), ppc_state.pc);
+-      const u8* const next =
+-          static_link_result.entry ? static_link_result.entry : m_block_cache.Dispatch();
++      const u8* next = static_link_result.entry;
++#ifdef __EMSCRIPTEN__
++      if (!next && compact_dispatch)
++        next = m_block_cache.LookupCompactEntry(ppc_state.pc, ppc_state.feature_flags);
++#endif
++      if (!next)
++        next = m_block_cache.Dispatch();
+ #if DOLPHIN_WEB_STATIC_EXIT_LINKS && DOLPHIN_WEB_STATIC_EXIT_LINK_STATS
+       s_static_link_stats.Record(static_link_result.decision);
+       if (!static_link_result.entry)
+diff --git a/Source/Core/Core/PowerPC/JitCommon/JitCache.cpp b/Source/Core/Core/PowerPC/JitCommon/JitCache.cpp
+index 4152d433d432c71be9bf5c8b008f6ab930eef47d..64dc3466abb548bd1b7d82ac444bf0d507f6b462 100644
+--- a/Source/Core/Core/PowerPC/JitCommon/JitCache.cpp
++++ b/Source/Core/Core/PowerPC/JitCommon/JitCache.cpp
+@@ -183,7 +183,7 @@ void JitBaseBlockCache::FinalizeBlock(JitBlock& block, bool block_link,
+   }
+   else
+   {
+-    m_fast_block_map_fallback[index] = &block;
++    SetFallbackBlock(index, &block);
+   }
+   block.fast_block_map_index = index;
+ 
+@@ -258,6 +258,45 @@ JitBlock* JitBaseBlockCache::GetBlockFromStartAddress(u32 addr, CPUEmuFeatureFla
+   return nullptr;
+ }
+ 
++void JitBaseBlockCache::SetFallbackBlock(size_t index, JitBlock* block)
++{
++  m_fast_block_map_fallback[index] = block;
++#ifdef __EMSCRIPTEN__
++  if (m_compact_entries)
++  {
++    CompactEntry& slot = m_compact_entries[index];
++    if (block && block->feature_flags <= FAST_BLOCK_MAP_FALLBACK_MASK)
++      slot = {CompactTag(block->effectiveAddress, block->feature_flags), block->normalEntry};
++    else
++      slot = {};
++  }
++#endif
++}
++
++#ifdef __EMSCRIPTEN__
++void JitBaseBlockCache::SetCompactDispatchEnabled(bool enabled)
++{
++  // Keep diagnostic dispatch counts exact. The large entry map has a different index.
++  enabled = enabled && !DOLPHIN_WEB_FALLBACK_MAP_DIAGNOSTICS && !m_entry_points_ptr;
++  if (enabled == static_cast<bool>(m_compact_entries))
++    return;
++
++  if (!enabled)
++  {
++    m_compact_entries.reset();
++    return;
++  }
++
++  // The CPU thread can enable this with a populated block cache.
++  m_compact_entries = std::make_unique<CompactEntry[]>(FAST_BLOCK_MAP_FALLBACK_ELEMENTS);
++  for (size_t i = 0; i < FAST_BLOCK_MAP_FALLBACK_ELEMENTS; ++i)
++  {
++    if (JitBlock* block = m_fast_block_map_fallback[i])
++      SetFallbackBlock(i, block);
++  }
++}
++#endif
++
+ const u8* JitBaseBlockCache::Dispatch()
+ {
+   const auto& ppc_state = m_jit.m_ppc_state;
+@@ -563,7 +602,7 @@ void JitBaseBlockCache::DestroyBlock(JitBlock& block)
+   {
+     if (m_fast_block_map_fallback[block.fast_block_map_index] == &block)
+     {
+-      m_fast_block_map_fallback[block.fast_block_map_index] = nullptr;
++      SetFallbackBlock(block.fast_block_map_index, nullptr);
+     }
+   }
+ 
+@@ -603,7 +642,7 @@ JitBlock* JitBaseBlockCache::MoveBlockIntoFastCache(u32 addr, CPUEmuFeatureFlags
+   {
+     if (m_fast_block_map_fallback[block->fast_block_map_index] == block)
+     {
+-      m_fast_block_map_fallback[block->fast_block_map_index] = nullptr;
++      SetFallbackBlock(block->fast_block_map_index, nullptr);
+     }
+   }
+ 
+@@ -616,7 +655,7 @@ JitBlock* JitBaseBlockCache::MoveBlockIntoFastCache(u32 addr, CPUEmuFeatureFlags
+   }
+   else
+   {
+-    m_fast_block_map_fallback[index] = block;
++    SetFallbackBlock(index, block);
+   }
+   block->fast_block_map_index = index;
+ 
+diff --git a/Source/Core/Core/PowerPC/JitCommon/JitCache.h b/Source/Core/Core/PowerPC/JitCommon/JitCache.h
+index 6c600035a11f7224b5c0dbd1221a8d3bb01eea09..97ce45d214160bec38a38465a9346b040aef99b7 100644
+--- a/Source/Core/Core/PowerPC/JitCommon/JitCache.h
++++ b/Source/Core/Core/PowerPC/JitCommon/JitCache.h
+@@ -238,6 +238,18 @@ public:
+   // assembly version.)
+   const u8* Dispatch();
+ 
++#ifdef __EMSCRIPTEN__
++  void SetCompactDispatchEnabled(bool enabled);
++
++  const u8* LookupCompactEntry(u32 pc, CPUEmuFeatureFlags flags) const
++  {
++    if (!m_compact_entries || flags > FAST_BLOCK_MAP_FALLBACK_MASK)
++      return nullptr;
++    const auto& slot = m_compact_entries[(pc >> 2) & FAST_BLOCK_MAP_FALLBACK_MASK];
++    return slot.tag == CompactTag(pc, flags) ? slot.entry : nullptr;
++  }
++#endif
++
+   void InvalidateICache(u32 address, u32 length, bool forced);
+   void InvalidateICacheLine(u32 address);
+   void ErasePhysicalRange(u32 address, u32 length);
+@@ -260,6 +272,7 @@ private:
+   void InvalidateICacheInternal(u32 physical_address, u32 address, u32 length, bool forced);
+ 
+   JitBlock* MoveBlockIntoFastCache(u32 em_address, CPUEmuFeatureFlags feature_flags);
++  void SetFallbackBlock(size_t index, JitBlock* block);
+ 
+   // Fast but risky block lookup based on fast_block_map.
+   size_t FastLookupIndexForAddress(u32 address, u32 msr);
+@@ -289,6 +302,23 @@ private:
+   Common::LazyMemoryRegion m_entry_points_arena;
+   u8** m_entry_points_ptr = 0;
+ 
++#ifdef __EMSCRIPTEN__
++  // Mirror the fallback map's hot fields in eight bytes per slot on wasm32.
++  // Within a slot the PC bits selected by the index are fixed, so XORing
++  // flags into just those bits preserves the full PC and feature identity.
++  static u32 CompactTag(u32 pc, CPUEmuFeatureFlags flags)
++  {
++    return pc ^ (static_cast<u32>(flags) << 2);
++  }
++
++  struct CompactEntry
++  {
++    u32 tag;
++    const u8* entry;
++  };
++  std::unique_ptr<CompactEntry[]> m_compact_entries;
++#endif
++
+   // An alternative for the above but without a shm segment
+   // in case the shm memory region couldn't be allocated.
+   std::array<JitBlock*, FAST_BLOCK_MAP_FALLBACK_ELEMENTS>

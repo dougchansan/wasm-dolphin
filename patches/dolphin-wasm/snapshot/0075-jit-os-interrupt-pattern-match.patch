@@ -1,0 +1,346 @@
+diff --git a/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp b/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp
+index bd4f7d0..d88c11b 100644
+--- a/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp
++++ b/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp
+@@ -657,8 +657,9 @@ u32 s_fast_branch_bdnz_ops = 0;
+ constexpr u32 OS_INTERRUPT_DISABLE = 0;
+ constexpr u32 OS_INTERRUPT_ENABLE = 1;
+ constexpr u32 OS_INTERRUPT_RESTORE = 2;
++// Newer SDK OSRestoreInterrupts: returns the old EE bit in r3 and leaves the old MSR in r4.
++constexpr u32 OS_INTERRUPT_RESTORE_R3 = 3;
+ constexpr u32 OS_INTERRUPT_DISABLE_PC = 0x80347364;
+-constexpr u32 OS_INTERRUPT_ENABLE_PC = 0x80347378;
+ constexpr u32 OS_INTERRUPT_RESTORE_PC = 0x8034738c;
+ constexpr u32 MELEE_INPUT_STATUS_PC = 0x8037699c;
+ constexpr u32 MELEE_INPUT_STATUS_BYTE_ADDRESS = 0x804c1f7b;
+@@ -691,49 +692,118 @@ struct OsInterruptInlineTarget
+   u32 cycles_secondary;
+ };
+ 
+-std::optional<OsInterruptInlineTarget> GetOsInterruptInlineTarget(u32 destination)
++void MarkOsInterruptModeVerified(u32 mode)
+ {
+-  switch (destination)
+-  {
+-  case OS_INTERRUPT_DISABLE_PC:
+-    return OsInterruptInlineTarget{OS_INTERRUPT_DISABLE, OS_INTERRUPT_DISABLE_CYCLES,
+-                                   OS_INTERRUPT_DISABLE_CYCLES};
+-  case OS_INTERRUPT_ENABLE_PC:
+-    return OsInterruptInlineTarget{OS_INTERRUPT_ENABLE, OS_INTERRUPT_ENABLE_CYCLES,
+-                                   OS_INTERRUPT_ENABLE_CYCLES};
+-  case OS_INTERRUPT_RESTORE_PC:
+-    return OsInterruptInlineTarget{OS_INTERRUPT_RESTORE, OS_INTERRUPT_RESTORE_ENABLE_CYCLES,
+-                                   OS_INTERRUPT_RESTORE_DISABLE_CYCLES};
+-  default:
+-    return std::nullopt;
+-  }
++  if (mode <= OS_INTERRUPT_RESTORE_R3)
++    s_fast_os_interrupt_verified_modes |= 1u << mode;
+ }
+ 
+-u32 GetOsInterruptTargetPc(u32 mode)
++bool IsOsInterruptModeVerified(u32 mode)
+ {
+-  switch (mode)
++  return mode <= OS_INTERRUPT_RESTORE_R3 &&
++         (s_fast_os_interrupt_verified_modes & (1u << mode)) != 0;
++}
++
++// The SDK's OSDisableInterrupts / OSEnableInterrupts / OSRestoreInterrupts are
++// byte-identical across games but live at different addresses. Each one is
++// found by matching its instructions wherever a block starts or a bl lands,
++// then remembered per mode. A pc, once found, is never cleared, so a fallback
++// after a policy reset still branches to the real function.
++struct OsInterruptFunctionSlot
++{
++  u32 pc = 0;
++  u32 cycles_primary = 0;
++  u32 cycles_secondary = 0;
++};
++std::array<OsInterruptFunctionSlot, 4> s_os_interrupt_functions{};
++
++std::optional<OsInterruptInlineTarget> MatchOsInterruptFunctionAt(u32 start)
++{
++  auto& mmu = Core::System::GetInstance().GetMMU();
++  const auto read = [&](u32 offset) -> std::optional<UGeckoInstruction> {
++    const auto result = mmu.TryReadInstruction(start + offset);
++    if (!result.valid)
++      return std::nullopt;
++    return UGeckoInstruction{result.hex};
++  };
++  const auto matches = [&](u32 offset, u32 expected) {
++    const auto inst = read(offset);
++    return inst && inst->hex == expected;
++  };
++  const auto cycles_for = [&](std::initializer_list<u32> offsets) {
++    u32 cycles = 0;
++    for (const u32 offset : offsets)
++    {
++      const auto inst = read(offset);
++      if (!inst)
++        return 0u;
++      cycles += PPCTables::GetOpInfo(*inst, start + offset)->num_cycles;
++    }
++    return cycles;
++  };
++
++  if (matches(0x00, 0x7c6000a6))  // mfmsr r3
+   {
+-  case OS_INTERRUPT_DISABLE:
+-    return OS_INTERRUPT_DISABLE_PC;
+-  case OS_INTERRUPT_ENABLE:
+-    return OS_INTERRUPT_ENABLE_PC;
+-  case OS_INTERRUPT_RESTORE:
+-    return OS_INTERRUPT_RESTORE_PC;
+-  default:
+-    return 0;
+-  }
++    const bool disable = matches(0x04, 0x5464045e);  // rlwinm r4, r3, 0, 17, 15
++    const bool enable = !disable && matches(0x04, 0x60648000);  // ori r4, r3, 0x8000
++    if ((!disable && !enable) || !matches(0x08, 0x7c800124) ||  // mtmsr r4
++        !matches(0x0c, 0x54638ffe) ||                            // rlwinm r3, r3, 17, 31, 31
++        !matches(0x10, 0x4e800020))                              // blr
++      return std::nullopt;
++    const u32 cycles = cycles_for({0x00, 0x04, 0x08, 0x0c, 0x10});
++    if (cycles == 0)
++      return std::nullopt;
++    return OsInterruptInlineTarget{disable ? OS_INTERRUPT_DISABLE : OS_INTERRUPT_ENABLE, cycles,
++                                   cycles};
++  }
++
++  if (!matches(0x00, 0x2c030000) ||  // cmpwi r3, 0
++      !matches(0x04, 0x7c8000a6) ||  // mfmsr r4
++      !matches(0x08, 0x4182000c) ||  // beq -> clear EE
++      !matches(0x0c, 0x60858000) ||  // ori r5, r4, 0x8000
++      !matches(0x10, 0x48000008) ||  // b -> mtmsr
++      !matches(0x14, 0x5485045e) ||  // rlwinm r5, r4, 0, 17, 15
++      !matches(0x18, 0x7ca00124) ||  // mtmsr r5
++      !matches(0x20, 0x4e800020))    // blr
++    return std::nullopt;
++  u32 restore_mode;
++  if (matches(0x1c, 0x54848ffe))  // rlwinm r4, r4, 17, 31, 31
++    restore_mode = OS_INTERRUPT_RESTORE;
++  else if (matches(0x1c, 0x54838ffe))  // rlwinm r3, r4, 17, 31, 31
++    restore_mode = OS_INTERRUPT_RESTORE_R3;
++  else
++    return std::nullopt;
++  const u32 enable_cycles = cycles_for({0x00, 0x04, 0x08, 0x0c, 0x10, 0x18, 0x1c, 0x20});
++  const u32 disable_cycles = cycles_for({0x00, 0x04, 0x08, 0x14, 0x18, 0x1c, 0x20});
++  if (enable_cycles == 0 || disable_cycles == 0)
++    return std::nullopt;
++  return OsInterruptInlineTarget{restore_mode, enable_cycles, disable_cycles};
+ }
+ 
+-void MarkOsInterruptModeVerified(u32 mode)
++std::optional<OsInterruptInlineTarget> GetOsInterruptInlineTarget(u32 destination)
+ {
+-  if (mode <= OS_INTERRUPT_RESTORE)
+-    s_fast_os_interrupt_verified_modes |= 1u << mode;
++  if ((destination & 3) != 0)
++    return std::nullopt;
++  for (u32 mode = 0; mode < s_os_interrupt_functions.size(); ++mode)
++  {
++    const auto& slot = s_os_interrupt_functions[mode];
++    if (slot.pc == destination && IsOsInterruptModeVerified(mode))
++      return OsInterruptInlineTarget{mode, slot.cycles_primary, slot.cycles_secondary};
++  }
++  const auto match = MatchOsInterruptFunctionAt(destination);
++  if (!match)
++    return std::nullopt;
++  auto& slot = s_os_interrupt_functions[match->mode];
++  if (slot.pc != 0 && slot.pc != destination)
++    return std::nullopt;
++  slot = {destination, match->cycles_primary, match->cycles_secondary};
++  MarkOsInterruptModeVerified(match->mode);
++  return match;
+ }
+ 
+-bool IsOsInterruptModeVerified(u32 mode)
++u32 GetOsInterruptTargetPc(u32 mode)
+ {
+-  return mode <= OS_INTERRUPT_RESTORE &&
+-         (s_fast_os_interrupt_verified_modes & (1u << mode)) != 0;
++  return mode < s_os_interrupt_functions.size() ? s_os_interrupt_functions[mode].pc : 0;
+ }
+ 
+ std::optional<OsInterruptInlineTarget> GetDirectBranchOsInterruptTarget(UGeckoInstruction inst,
+@@ -741,6 +811,9 @@ std::optional<OsInterruptInlineTarget> GetDirectBranchOsInterruptTarget(UGeckoIn
+ {
+   if (inst.OPCD != 18 || !inst.LK)
+     return std::nullopt;
++  if ((s_dolphin_web_disable_mask.load(std::memory_order_relaxed) &
++       DOLPHIN_WEB_DISABLE_OSINTERRUPT) != 0)
++    return std::nullopt;
+ 
+   u32 destination = u32(SignExt26(inst.LI << 2));
+   if (!inst.AA)
+@@ -866,6 +939,21 @@ bool ExecuteFastOsInterruptInline(PowerPC::PowerPCState& ppc_state,
+     ppc_state.gpr[5] = new_msr;
+     ++s_fast_os_interrupt_restore_ops;
+     break;
++  case OS_INTERRUPT_RESTORE_R3:
++    if (ppc_state.gpr[3] != 0)
++    {
++      new_msr = old_msr | MSR_EE_MASK;
++    }
++    else
++    {
++      new_msr = old_msr & ~MSR_EE_MASK;
++      cycles = cycles_secondary;
++    }
++    ppc_state.gpr[3] = (old_msr & MSR_EE_MASK) ? 1 : 0;
++    ppc_state.gpr[4] = old_msr;
++    ppc_state.gpr[5] = new_msr;
++    ++s_fast_os_interrupt_restore_ops;
++    break;
+   default:
+     return false;
+   }
+@@ -8956,120 +9044,21 @@ bool CachedInterpreter::TryWriteMeleeTitleLoop(u32 index, PowerPC::PowerPCManage
+ 
+ bool CachedInterpreter::TryWriteOsInterruptFunction(u32 index, PowerPC::PowerPCManager& power_pc)
+ {
++  if (index != 0)
++    return false;
+   if (DolphinWebHelperDisabled(DOLPHIN_WEB_DISABLE_OSINTERRUPT))
+     return false;
+   if (IsDebuggingEnabled() || IsBranchWatchEnabled() || jo.memcheck)
+     return false;
+ 
+   const u32 start = m_code_buffer[index].address;
+-  if (start != OS_INTERRUPT_DISABLE_PC && start != OS_INTERRUPT_ENABLE_PC &&
+-      start != OS_INTERRUPT_RESTORE_PC)
++  const auto target = GetOsInterruptInlineTarget(start);
++  if (!target)
+     return false;
+ 
+   ++s_fast_os_interrupt_compile_attempts;
+-
+-  const auto read_instruction = [&](u32 address) -> std::optional<UGeckoInstruction> {
+-    const auto result = m_system.GetMMU().TryReadInstruction(address);
+-    if (!result.valid)
+-      return std::nullopt;
+-    return UGeckoInstruction{result.hex};
+-  };
+-  const auto matches = [&](u32 address, u32 expected) {
+-    const auto inst = read_instruction(address);
+-    if (inst && inst->hex == expected)
+-      return true;
+-    s_fast_os_interrupt_mismatch_address = address;
+-    s_fast_os_interrupt_mismatch_expected = expected;
+-    s_fast_os_interrupt_mismatch_actual = inst ? inst->hex : 0xffffffff;
+-    return false;
+-  };
+-  const auto cycles_for = [&](std::initializer_list<u32> addresses) {
+-    u32 cycles = 0;
+-    for (const u32 address : addresses)
+-    {
+-      const auto inst = read_instruction(address);
+-      if (!inst)
+-        return 0u;
+-      cycles += PPCTables::GetOpInfo(*inst, address)->num_cycles;
+-    }
+-    return cycles;
+-  };
+-
+-  if (start == OS_INTERRUPT_DISABLE_PC)
+-  {
+-    if (!matches(0x80347364, 0x7c6000a6) ||  // mfmsr r3
+-        !matches(0x80347368, 0x5464045e) ||  // rlwinm r4, r3, 0, 17, 15
+-        !matches(0x8034736c, 0x7c800124) ||  // mtmsr r4
+-        !matches(0x80347370, 0x54638ffe) ||  // rlwinm r3, r3, 17, 31, 31
+-        !matches(0x80347374, 0x4e800020))    // blr
+-    {
+-      ++s_fast_os_interrupt_compile_rejects;
+-      return false;
+-    }
+-
+-    const u32 cycles =
+-        cycles_for({0x80347364, 0x80347368, 0x8034736c, 0x80347370, 0x80347374});
+-    if (cycles == 0)
+-    {
+-      ++s_fast_os_interrupt_compile_rejects;
+-      return false;
+-    }
+-    MarkOsInterruptModeVerified(OS_INTERRUPT_DISABLE);
+-    Write(FastOsInterruptFunction, {power_pc, start, OS_INTERRUPT_DISABLE, cycles, cycles});
+-    return true;
+-  }
+-
+-  if (start == OS_INTERRUPT_ENABLE_PC)
+-  {
+-    if (!matches(0x80347378, 0x7c6000a6) ||  // mfmsr r3
+-        !matches(0x8034737c, 0x60648000) ||  // ori r4, r3, 0x8000
+-        !matches(0x80347380, 0x7c800124) ||  // mtmsr r4
+-        !matches(0x80347384, 0x54638ffe) ||  // rlwinm r3, r3, 17, 31, 31
+-        !matches(0x80347388, 0x4e800020))    // blr
+-    {
+-      ++s_fast_os_interrupt_compile_rejects;
+-      return false;
+-    }
+-
+-    const u32 cycles =
+-        cycles_for({0x80347378, 0x8034737c, 0x80347380, 0x80347384, 0x80347388});
+-    if (cycles == 0)
+-    {
+-      ++s_fast_os_interrupt_compile_rejects;
+-      return false;
+-    }
+-    MarkOsInterruptModeVerified(OS_INTERRUPT_ENABLE);
+-    Write(FastOsInterruptFunction, {power_pc, start, OS_INTERRUPT_ENABLE, cycles, cycles});
+-    return true;
+-  }
+-
+-  if (!matches(0x8034738c, 0x2c030000) ||  // cmpwi r3, 0
+-      !matches(0x80347390, 0x7c8000a6) ||  // mfmsr r4
+-      !matches(0x80347394, 0x4182000c) ||  // beq -> clear EE
+-      !matches(0x80347398, 0x60858000) ||  // ori r5, r4, 0x8000
+-      !matches(0x8034739c, 0x48000008) ||  // b -> mtmsr
+-      !matches(0x803473a0, 0x5485045e) ||  // rlwinm r5, r4, 0, 17, 15
+-      !matches(0x803473a4, 0x7ca00124) ||  // mtmsr r5
+-      !matches(0x803473a8, 0x54848ffe) ||  // rlwinm r4, r4, 17, 31, 31
+-      !matches(0x803473ac, 0x4e800020))    // blr
+-  {
+-    ++s_fast_os_interrupt_compile_rejects;
+-    return false;
+-  }
+-
+-  const u32 enable_cycles = cycles_for({0x8034738c, 0x80347390, 0x80347394, 0x80347398,
+-                                        0x8034739c, 0x803473a4, 0x803473a8, 0x803473ac});
+-  const u32 disable_cycles = cycles_for({0x8034738c, 0x80347390, 0x80347394, 0x803473a0,
+-                                         0x803473a4, 0x803473a8, 0x803473ac});
+-  if (enable_cycles == 0 || disable_cycles == 0)
+-  {
+-    ++s_fast_os_interrupt_compile_rejects;
+-    return false;
+-  }
+-
+-  MarkOsInterruptModeVerified(OS_INTERRUPT_RESTORE);
+   Write(FastOsInterruptFunction,
+-        {power_pc, start, OS_INTERRUPT_RESTORE, enable_cycles, disable_cycles});
++        {power_pc, start, target->mode, target->cycles_primary, target->cycles_secondary});
+   return true;
+ }
+ 
+@@ -10775,6 +10764,21 @@ s32 CachedInterpreter::FastOsInterruptFunction(PowerPC::PowerPCState& ppc_state,
+     ppc_state.gpr[5] = new_msr;
+     ++s_fast_os_interrupt_restore_ops;
+     break;
++  case OS_INTERRUPT_RESTORE_R3:
++    if (ppc_state.gpr[3] != 0)
++    {
++      new_msr = old_msr | MSR_EE_MASK;
++    }
++    else
++    {
++      new_msr = old_msr & ~MSR_EE_MASK;
++      cycles = cycles_secondary;
++    }
++    ppc_state.gpr[3] = (old_msr & MSR_EE_MASK) ? 1 : 0;
++    ppc_state.gpr[4] = old_msr;
++    ppc_state.gpr[5] = new_msr;
++    ++s_fast_os_interrupt_restore_ops;
++    break;
+   default:
+     return 0;
+   }

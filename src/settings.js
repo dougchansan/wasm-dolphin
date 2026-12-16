@@ -6,6 +6,8 @@ export const PLAYABLE_PRESET = Object.freeze({
   present: "full",
   presenter: "webgpu",
   pacing: "tick",
+  presenthold: "0",
+  steadytimer: "1",
   oglproxy: "worker",
   wasmjit: "1",
   jittier: "guarded",
@@ -25,6 +27,8 @@ const DEFAULT_SETTINGS = Object.freeze({
   present: "full",
   presenter: "webgpu",
   pacing: "tick",
+  presenthold: "0",
+  steadytimer: "1",
   oglproxy: "worker",
   wasmjit: "1",
   jittier: "guarded",
@@ -42,6 +46,8 @@ const CHOICE_SETS = Object.freeze({
   present: new Set(["full", "0.75", "half"]),
   presenter: new Set(["webgpu", "webgl", "2d"]),
   pacing: new Set(["tick", "direct", "smooth"]),
+  presenthold: new Set(["0", "4", "8", "12"]),
+  steadytimer: new Set(["0", "1"]),
   oglproxy: new Set(["proxy", "worker", "main", "readback"]),
   wasmjit: new Set(["0", "1"]),
   jittier: new Set(["guarded", "mixed"]),
@@ -64,6 +70,8 @@ export function readSettingsFromSearch(search) {
     present: normalizeChoice("present", normalizePresentationScale(params.get("present"))),
     presenter: normalizeChoice("presenter", normalizePresenter(params.get("presenter"))),
     pacing: normalizeChoice("pacing", params.get("pacing") || DEFAULT_SETTINGS.pacing),
+    presenthold: normalizeChoice("presenthold", params.get("presenthold") || DEFAULT_SETTINGS.presenthold),
+    steadytimer: params.get("steadytimer") === "0" ? "0" : DEFAULT_SETTINGS.steadytimer,
     oglproxy: normalizeChoice("oglproxy", normalizeOglProxy(params.get("oglproxy"))),
     wasmjit: params.get("wasmjit") === "0" ? "0" : DEFAULT_SETTINGS.wasmjit,
     jittier: params.get("wasmjit") === "2" ? "mixed" : normalizeChoice("jittier", params.get("jittier") || DEFAULT_SETTINGS.jittier),
@@ -72,6 +80,11 @@ export function readSettingsFromSearch(search) {
     fastsw: normalizeChoice("fastsw", params.get("fastsw") || DEFAULT_SETTINGS.fastsw),
     metrics: params.get("metrics") === "1" ? "1" : DEFAULT_SETTINGS.metrics
   };
+}
+
+// Only Windows needs the steady timer; elsewhere it would just cost CPU.
+export function steadyTimerEnabled(search, userAgent = globalThis.navigator?.userAgent ?? "") {
+  return readSettingsFromSearch(search).steadytimer === "1" && /Windows/.test(userAgent);
 }
 
 export function buildSettingsHref(href, settings) {
@@ -90,6 +103,8 @@ export function buildSettingsHref(href, settings) {
   writeSetting(url.searchParams, "present", nextSettings.present, DEFAULT_SETTINGS.present);
   writeSetting(url.searchParams, "presenter", nextSettings.presenter, DEFAULT_SETTINGS.presenter);
   writeSetting(url.searchParams, "pacing", nextSettings.pacing, DEFAULT_SETTINGS.pacing);
+  writeSetting(url.searchParams, "presenthold", nextSettings.presenthold, DEFAULT_SETTINGS.presenthold);
+  writeSetting(url.searchParams, "steadytimer", nextSettings.steadytimer, DEFAULT_SETTINGS.steadytimer);
   writeSetting(url.searchParams, "oglproxy", nextSettings.oglproxy, DEFAULT_SETTINGS.oglproxy);
   writeSetting(url.searchParams, "wasmjit", nextSettings.wasmjit, DEFAULT_SETTINGS.wasmjit);
   writeSetting(url.searchParams, "jittier", nextSettings.jittier, DEFAULT_SETTINGS.jittier);

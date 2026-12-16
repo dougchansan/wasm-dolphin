@@ -211,6 +211,8 @@ for (const [environmentName, queryName] of [
 for (const [environmentName, queryName] of [
   ["WGPUCLASSIFY", "wgpuclassify"],
   ["WGPUPUMP", "wgpupump"],
+  ["PRESENTHOLD", "presenthold"],
+  ["STEADYTIMER", "steadytimer"],
   ["WGPUSTATECACHE", "wgpustatecache"],
   ["WGPUUBOCACHE", "wgpuubocache"],
   ["WGPUUBOPACK", "wgpuubopack"],

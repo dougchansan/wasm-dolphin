@@ -1,0 +1,56 @@
+diff --git a/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp b/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp
+index e9e3f41c8f..ebb21307c8 100644
+--- a/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp
++++ b/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp
+@@ -279,6 +279,8 @@ constexpr u32 DOLPHIN_WEB_DISABLE_COMPILE_THROTTLE = 1u << 22; // §28ce cap JIT
+ // Pooled tier-up: warm JIT blocks are re-emitted into shared batch functions
+ // so V8's per-function tier-up budget is pooled and they reach TurboFan sooner.
+ constexpr u32 DOLPHIN_WEB_DISABLE_WASM_BATCH = 1u << 26;
++// Kill switch for the branch-hint section on JIT block modules.
++constexpr u32 DOLPHIN_WEB_DISABLE_WASM_BRANCH_HINTS = 1u << 27;
+ // §28cz fastmem bounds-check HOIST. ENABLE polarity (NOT a disable bit): the
+ // per-block range-check hoist is emitted ONLY when this bit is SET. Default
+ // mask 0 → feature OFF → byte-identical codegen to today. ?fastmemhoist=1 opts
+@@ -7599,6 +7601,42 @@ std::vector<u8> WrapWasmBlockModule(const std::vector<u8>& body)
+   EmitU32Leb(exports, WASM_IMPORT_FAST_MELEE_SERVICE_POLL_CALL_INDEX + 1);
+   EmitSection(bytes, 7, exports);
+ 
++  // Branch hints (the "metadata.code.branch_hint" custom section). Every guest
++  // memory access is `if (address is plain RAM) direct access else helper call`.
++  // Without a hint the engine cannot tell that the helper call is the cold arm:
++  // it keeps the call inline and saves every live register to the stack before
++  // each access. Marking the `if` as likely taken moves the call out of line
++  // and keeps the registers in place on the hot path. The section is advisory:
++  // an offset that is not a branch instruction is ignored, so matching the two
++  // byte patterns the range-check emitters end in (`i32.le_u; if` and
++  // `i32.le_u; i32.and; if`) cannot change what a block computes.
++  if (!DolphinWebHelperDisabled(DOLPHIN_WEB_DISABLE_WASM_BRANCH_HINTS))
++  {
++    std::vector<u32> hint_offsets;
++    for (std::size_t i = 1; i + 1 < body.size(); ++i)
++    {
++      if (body[i] != 0x04)
++        continue;
++      if (body[i - 1] == 0x4d || (i >= 2 && body[i - 1] == 0x71 && body[i - 2] == 0x4d))
++        hint_offsets.push_back(static_cast<u32>(i));
++    }
++    if (!hint_offsets.empty())
++    {
++      std::vector<u8> hints;
++      EmitName(hints, "metadata.code.branch_hint");
++      hints.push_back(0x01);  // one function
++      EmitU32Leb(hints, WASM_IMPORT_FAST_MELEE_SERVICE_POLL_CALL_INDEX + 1);
++      EmitU32Leb(hints, static_cast<u32>(hint_offsets.size()));
++      for (const u32 offset : hint_offsets)
++      {
++        EmitU32Leb(hints, offset);
++        hints.push_back(0x01);  // hint size
++        hints.push_back(0x01);  // likely taken
++      }
++      EmitSection(bytes, 0, hints);
++    }
++  }
++
+   std::vector<u8> code;
+   code.push_back(0x01);
+   EmitU32Leb(code, static_cast<u32>(body.size()));

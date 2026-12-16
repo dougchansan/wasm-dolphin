@@ -1,0 +1,126 @@
+diff --git a/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp b/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp
+index b93aadf6e7168fd1915fcb114a450f82b10963d5..d87b184f6191f3fdf5eb165c7aa7008bb8f532f8 100644
+--- a/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp
++++ b/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp
+@@ -298,8 +298,8 @@ constexpr u32 DOLPHIN_WEB_DISABLE_WASM_FP_GUARD_ELISION = 1u << 24;
+ // One combined guard and a MEM1-first bank select for float memory (bit 25, below).
+ constexpr u32 DOLPHIN_WEB_DISABLE_WASM_FP_MEM_SELECT = 1u << 25;
+ // Kill switch for the compact fallback dispatch table, the folded integer
+-// block endings, the float memory bank select and the compact integer CR writes
+-// (every mask bit is taken, so they share one). The host also reads
++// block endings, the float memory bank select, the compact integer CR writes and
++// the specialized integer D-form accesses (every mask bit is taken, so they share one). The host also reads
+ // this bit as the legacy ClearRect-off switch, so pass ?wgpuclearrect=1 with it.
+ constexpr u32 DOLPHIN_WEB_DISABLE_COMPACT_DISPATCH = 1u << 25;
+ #if DOLPHIN_WEB_STATIC_EXIT_LINKS
+@@ -307,6 +307,8 @@ constexpr u32 DOLPHIN_WEB_DISABLE_INT_SEQUENCES = 1u << 25;
+ #endif
+ // One-copy integer CR writes, forwarded to an adjacent bc (bit 25, above).
+ constexpr u32 DOLPHIN_WEB_DISABLE_WASM_COMPACT_CR = 1u << 25;
++// Specialized FastInteger D-form loads and stores, chosen when writing the block (bit 25, above).
++constexpr u32 DOLPHIN_WEB_DISABLE_INT_DFORM = 1u << 25;
+ // Kill switch for running the compiler's register save/restore helpers and the
+ // byte-copy loop natively instead of as JIT blocks.
+ constexpr u32 DOLPHIN_WEB_DISABLE_LEAF_HELPERS = 1u << 31;
+@@ -9907,7 +9909,13 @@ bool CachedInterpreter::TryWriteFastInstruction(const PPCAnalyst::CodeOp& op,
+   {
+     if ((disable_mask & DOLPHIN_WEB_DISABLE_FASTINT) != 0)
+       return false;
+-    Write(FastInteger, {power_pc, op.address, op.inst});
++    UGeckoInstruction inst = op.inst;
++    if ((disable_mask & DOLPHIN_WEB_DISABLE_INT_DFORM) == 0 && inst.OPCD >= 32 &&
++        inst.OPCD <= 44 && (inst.OPCD & 1) == 0)
++    {
++      inst.OPCD += D_FORM_OPCODE_OFFSET;
++    }
++    Write(FastInteger, {power_pc, op.address, inst});
+     return true;
+   }
+ 
+@@ -10106,9 +10114,15 @@ static bool ResolveFastRam(Core::System& system, u32 address, u32 bytes, u8** ba
+   return false;
+ }
+ 
++// Restore the original opcode as a constant so the same access and fault paths
++// serve both the specialized cases and the generic decoder (d_form == 0).
++template <u32 d_form = 0>
+ static bool TryFastRamWordLoadStore(Core::System& system, PowerPC::PowerPCState& ppc_state,
+                                     UGeckoInstruction inst)
+ {
++  if constexpr (d_form != 0)
++    inst.OPCD = d_form;
++
+   const bool indexed = inst.OPCD == 31;
+   const bool load = inst.OPCD == 32 || inst.OPCD == 33 ||
+                     (indexed && (inst.SUBOP10 == 23 || inst.SUBOP10 == 55));
+@@ -10174,9 +10188,13 @@ static bool TryFastRamWordLoadStore(Core::System& system, PowerPC::PowerPCState&
+   return true;
+ }
+ 
++template <u32 d_form = 0>
+ static bool TryFastRamByteHalfLoadStore(Core::System& system, PowerPC::PowerPCState& ppc_state,
+                                         UGeckoInstruction inst)
+ {
++  if constexpr (d_form != 0)
++    inst.OPCD = d_form;
++
+   const bool indexed = inst.OPCD == 31;
+   const bool load_byte = inst.OPCD == 34 || inst.OPCD == 35 ||
+                          (indexed && (inst.SUBOP10 == 87 || inst.SUBOP10 == 119));
+@@ -10500,6 +10518,27 @@ s32 CachedInterpreter::FastInteger(PowerPC::PowerPCState& ppc_state,
+     ppc_state.gpr[inst.RA] = ppc_state.gpr[inst.RS] & (u32{inst.UIMM} << 16);
+     FastUpdateCR0(ppc_state, ppc_state.gpr[inst.RA]);
+     break;
++  case 32 + D_FORM_OPCODE_OFFSET:  // lwz
++    TryFastRamWordLoadStore<32>(Core::System::GetInstance(), ppc_state, inst);
++    break;
++  case 36 + D_FORM_OPCODE_OFFSET:  // stw
++    TryFastRamWordLoadStore<36>(Core::System::GetInstance(), ppc_state, inst);
++    break;
++  case 34 + D_FORM_OPCODE_OFFSET:  // lbz
++    TryFastRamByteHalfLoadStore<34>(Core::System::GetInstance(), ppc_state, inst);
++    break;
++  case 38 + D_FORM_OPCODE_OFFSET:  // stb
++    TryFastRamByteHalfLoadStore<38>(Core::System::GetInstance(), ppc_state, inst);
++    break;
++  case 40 + D_FORM_OPCODE_OFFSET:  // lhz
++    TryFastRamByteHalfLoadStore<40>(Core::System::GetInstance(), ppc_state, inst);
++    break;
++  case 42 + D_FORM_OPCODE_OFFSET:  // lha
++    TryFastRamByteHalfLoadStore<42>(Core::System::GetInstance(), ppc_state, inst);
++    break;
++  case 44 + D_FORM_OPCODE_OFFSET:  // sth
++    TryFastRamByteHalfLoadStore<44>(Core::System::GetInstance(), ppc_state, inst);
++    break;
+   case 32:  // lwz
+   case 33:  // lwzu
+   case 36:  // stw
+diff --git a/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.h b/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.h
+index 505d9da110a4f520a76a2be450c14ad15da41eda..a6a48e2ba6a4a0b9075043f51cfa66295aa76051 100644
+--- a/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.h
++++ b/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.h
+@@ -151,6 +151,9 @@ private:
+   static s32 FastSystemNoop(PowerPC::PowerPCState& ppc_state,
+                             const FastInstructionOperands& operands);
+   static s32 FastSystemNoop(std::ostream& stream, const FastInstructionOperands& operands);
++  // FastInteger only admits guest opcodes through stmw (47). In its private copy,
++  // 48, 50, ..., 60 select non-updating D-forms without changing the record layout.
++  static constexpr u32 D_FORM_OPCODE_OFFSET = 16;
+   static s32 FastInteger(PowerPC::PowerPCState& ppc_state,
+                          const FastInstructionOperands& operands);
+   static s32 FastInteger(std::ostream& stream, const FastInstructionOperands& operands);
+diff --git a/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter_Disassembler.cpp b/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter_Disassembler.cpp
+index 7e060085164b6d34021f12304e09bb7393225de0..8cf0e3e967c6adf8cadacf8aaa865b4f4fd99cf8 100644
+--- a/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter_Disassembler.cpp
++++ b/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter_Disassembler.cpp
+@@ -148,7 +148,9 @@ s32 CachedInterpreter::FastSystemNoop(std::ostream& stream, const FastInstructio
+ 
+ s32 CachedInterpreter::FastInteger(std::ostream& stream, const FastInstructionOperands& operands)
+ {
+-  const auto& [power_pc, current_pc, inst] = operands;
++  auto [power_pc, current_pc, inst] = operands;
++  if (inst.OPCD >= 32 + D_FORM_OPCODE_OFFSET)
++    inst.OPCD -= D_FORM_OPCODE_OFFSET;
+   fmt::println(stream, "FastInteger(current_pc=0x{:08x}, inst=0x{:08x})", current_pc, inst.hex);
+   return sizeof(AnyCallback) + sizeof(operands);
+ }

@@ -76,6 +76,8 @@ export class UpstreamWorkerAdapter {
     wgpuReplayBudgetMs = 0,
     wgpuPowerPreference = "high-performance",
     wgpuAtomicPassReplay = true,
+    wgpuPresentHoldMs = 0,
+    steadyTimer = false,
     wgpuDiagnosticQuiet = false,
     wgpuProducerProfile = false,
     wgpuDrawProfile = false,
@@ -175,6 +177,9 @@ export class UpstreamWorkerAdapter {
       ? "low-power"
       : "high-performance";
     this.wgpuAtomicPassReplay = Boolean(wgpuAtomicPassReplay);
+    this.wgpuPresentHoldMs = Number(wgpuPresentHoldMs) || 0;
+    this.steadyTimer = Boolean(steadyTimer);
+    this.steadyTimerWorker = null;
     this.wgpuDiagnosticQuiet = Boolean(wgpuDiagnosticQuiet);
     this.wgpuProducerProfile = this.collectMetrics && Boolean(wgpuProducerProfile);
     this.wgpuDrawProfile = Boolean(wgpuDrawProfile);
@@ -319,6 +324,12 @@ export class UpstreamWorkerAdapter {
     }
 
     if (!this.worker) {
+      if (this.steadyTimer && !this.steadyTimerWorker) {
+        this.steadyTimerWorker = new Worker(new URL("./steady-timer-worker.js", import.meta.url), {
+          type: "module",
+          name: "dolphin-steady-timer"
+        });
+      }
       const _t_worker = performance.now();
       console.log(`[boot-phase] new Worker(discio) at perf.now=${_t_worker.toFixed(1)}ms`);
       this.worker = new Worker(this.workerUrl, {
@@ -373,6 +384,7 @@ export class UpstreamWorkerAdapter {
       wgpuReplayBudgetMs: this.wgpuReplayBudgetMs,
       wgpuPowerPreference: this.wgpuPowerPreference,
       wgpuAtomicPassReplay: this.wgpuAtomicPassReplay,
+      wgpuPresentHoldMs: this.wgpuPresentHoldMs,
       wgpuDiagnosticQuiet: this.wgpuDiagnosticQuiet,
       wgpuProducerProfile: this.wgpuProducerProfile,
       wgpuDrawProfile: this.wgpuDrawProfile,

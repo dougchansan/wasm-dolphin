@@ -16,7 +16,7 @@ def function(source, marker):
 base_path = PPC / 'JitCommon/JitCache.cpp'
 base = base_path.read_text(encoding='utf8')
 names = ['GetBlockFromStartAddress', 'LinkBlockExits', 'LinkBlock', 'UnlinkBlock',
-         'DestroyBlock', 'EraseSingleBlock', 'ErasePhysicalRange', 'Clear']
+         'DestroyBlock', 'EraseSingleBlock', 'ErasePhysicalRange', 'Clear', 'SetFallbackBlock']
 methods = {name: function(base, ('JitBlock* ' if name == 'GetBlockFromStartAddress' else 'void ') +
                           'JitBaseBlockCache::' + name + '(') for name in names}
 finalize = function(base, 'void JitBaseBlockCache::FinalizeBlock(')

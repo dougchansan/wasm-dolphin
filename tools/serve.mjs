@@ -4,8 +4,11 @@ import { createServer } from "node:http";
 import { extname, isAbsolute, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { openOnLargestL3 } from "./vcache-launch.mjs";
+
 const args = process.argv.slice(2);
 const shouldOpen = args.includes("--open");
+const shouldPin = args.includes("--vcache");
 const portArgument = args.find((argument) => /^\d+$/.test(argument));
 const root = realpathSync(process.cwd());
 const preferredPort = Number(process.env.PORT || portArgument || 8080);
@@ -78,6 +81,18 @@ function openInBrowser(url) {
   }
 }
 
+async function openPinned(url) {
+  const result = await openOnLargestL3(url);
+  if (result.pinned) {
+    const megabytes = Math.round(result.cache.bytes / 1024 / 1024);
+    console.log(`Opened Chrome on the ${megabytes} MB L3 cores (mask ${result.cache.mask}).`);
+    console.log(`It uses its own profile: ${result.profile}`);
+  } else {
+    console.log(`Not pinning Chrome: ${result.reason}. Opening your default browser instead.`);
+    openInBrowser(url);
+  }
+}
+
 function listen(port) {
   server.once("error", (error) => {
     if (error.code === "EADDRINUSE") {
@@ -92,7 +107,9 @@ function listen(port) {
     const url = `http://${host}:${address.port}/`;
     console.log(`wasm-dolphin running at ${url}`);
     console.log("Open it in Chrome, then drag a disc image onto the page.");
-    if (shouldOpen) {
+    if (shouldPin) {
+      openPinned(url);
+    } else if (shouldOpen) {
       openInBrowser(url);
     }
   });

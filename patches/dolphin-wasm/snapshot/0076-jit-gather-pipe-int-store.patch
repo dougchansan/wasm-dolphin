@@ -1,0 +1,132 @@
+diff --git a/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp b/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp
+index d88c11b..05a386a 100644
+--- a/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp
++++ b/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp
+@@ -283,6 +283,8 @@ constexpr u32 DOLPHIN_WEB_DISABLE_WASM_BATCH = 1u << 26;
+ constexpr u32 DOLPHIN_WEB_DISABLE_WASM_BRANCH_HINTS = 1u << 27;
+ // Kill switch for the rotate form of the JIT's 32-bit byte swap.
+ constexpr u32 DOLPHIN_WEB_DISABLE_WASM_ROTATE_BSWAP = 1u << 29;
++// Kill switch for the inline write-gather-pipe path on integer stores.
++constexpr u32 DOLPHIN_WEB_DISABLE_WASM_GATHER_PIPE_INT_STORE = 1u << 28;
+ // Kill switch for the structural branch-hint scan (falls back to byte patterns).
+ constexpr u32 DOLPHIN_WEB_DISABLE_WASM_STRUCTURAL_HINTS = 1u << 30;
+ // §28cz fastmem bounds-check HOIST. ENABLE polarity (NOT a disable bit): the
+@@ -3892,6 +3894,79 @@ void EmitFastCheckGatherPipeIfFull(std::vector<u8>& body, const WasmStateLayout&
+   body.push_back(0x0b);
+ }
+ 
++// Integer stores to the write-gather pipe. The address test matches the stfs
++// path: bits 4-19 of the EA select the 0x0C008xxx page (0xCC008000 through the
++// SDK's uncached BAT, or 0x0C008000 untranslated). EA must be in local 1.
++void EmitGatherPipeIntStoreCondition(std::vector<u8>& body)
++{
++  EmitLocalGet(body, 1);
++  EmitI32Const(body, 0x0ffff000);
++  body.push_back(0x71);  // i32.and
++  EmitI32Const(body, GPFifo::GATHER_PIPE_PHYSICAL_ADDRESS);
++  body.push_back(0x46);  // i32.eq
++}
++
++// Appends the value in local 2 (big-endian, `size` bytes) to the gather pipe and
++// bursts it once 32 bytes are pending, which is what GPFifo::Write8/16/32 do
++// through the MMU. Skips the MMU translation and the per-burst JIT profiling
++// lookup, neither of which the wasm JIT uses.
++void EmitGatherPipeIntStore(std::vector<u8>& body, const WasmStateLayout& layout, u32 size)
++{
++  EmitStateLoadU32(body, layout.gather_pipe_ptr_offset);
++  if (size == sizeof(u32))
++    EmitBswap32FromLocal(body, 2);
++  else if (size == sizeof(u16))
++    EmitBswap16FromLocal(body, 2);
++  else
++    EmitLocalGet(body, 2);
++  body.push_back(size == sizeof(u32) ? 0x36 : (size == sizeof(u16) ? 0x3b : 0x3a));
++  body.push_back(0x00);
++  EmitU32Leb(body, 0);
++
++  EmitStateStoreU32Prefix(body);
++  EmitStateLoadU32(body, layout.gather_pipe_ptr_offset);
++  EmitI32Const(body, size);
++  body.push_back(0x6a);  // i32.add
++  EmitStateStoreU32Suffix(body, layout.gather_pipe_ptr_offset);
++
++  EmitStateLoadU32(body, layout.gather_pipe_ptr_offset);
++  EmitStateLoadU32(body, layout.gather_pipe_base_ptr_offset);
++  body.push_back(0x6b);  // i32.sub
++  EmitI32Const(body, GPFifo::GATHER_PIPE_SIZE);
++  body.push_back(0x4f);  // i32.ge_u
++  body.push_back(0x04);
++  body.push_back(0x40);
++  EmitLocalGet(body, 0);
++  EmitI32Const(body, 0);
++  EmitI32Const(body, 0);
++  body.push_back(0x10);
++  EmitU32Leb(body, WASM_IMPORT_FASTCHECK_GPFIFO_INDEX);
++  body.push_back(0x0b);
++}
++
++// Else arm of the integer store emitters: the gather pipe inline when enabled,
++// otherwise (and for every other non-RAM address) the import call.
++void EmitIntStoreSlowPath(std::vector<u8>& body, const WasmStateLayout& layout, u32 size,
++                          u32 import_index)
++{
++  const bool gather_pipe = !DolphinWebHelperDisabled(DOLPHIN_WEB_DISABLE_WASM_GATHER_PIPE_INT_STORE);
++  if (gather_pipe)
++  {
++    EmitGatherPipeIntStoreCondition(body);
++    body.push_back(0x04);
++    body.push_back(0x40);
++    EmitGatherPipeIntStore(body, layout, size);
++    body.push_back(0x05);
++  }
++  EmitLocalGet(body, 0);
++  EmitLocalGet(body, 1);
++  EmitLocalGet(body, 2);
++  body.push_back(0x10);
++  EmitU32Leb(body, import_index);
++  if (gather_pipe)
++    body.push_back(0x0b);
++}
++
+ void EmitStoreU16BigEndianToRamAddress(std::vector<u8>& body, const WasmStateLayout& layout)
+ {
+   EmitBswap16FromLocal(body, 2);
+@@ -4037,11 +4112,7 @@ void EmitWriteU32MaybeDirect(std::vector<u8>& body, const WasmStateLayout& layou
+   body.push_back(0x00);
+   EmitU32Leb(body, 0);
+   body.push_back(0x05);
+-  EmitLocalGet(body, 0);
+-  EmitLocalGet(body, 1);
+-  EmitLocalGet(body, 2);
+-  body.push_back(0x10);
+-  EmitU32Leb(body, 1);
++  EmitIntStoreSlowPath(body, layout, sizeof(u32), 1);
+   body.push_back(0x0b);
+ }
+ 
+@@ -4064,11 +4135,7 @@ void EmitWriteU8MaybeDirect(std::vector<u8>& body, const WasmStateLayout& layout
+   body.push_back(0x00);
+   EmitU32Leb(body, 0);
+   body.push_back(0x05);
+-  EmitLocalGet(body, 0);
+-  EmitLocalGet(body, 1);
+-  EmitLocalGet(body, 2);
+-  body.push_back(0x10);
+-  EmitU32Leb(body, 3);
++  EmitIntStoreSlowPath(body, layout, sizeof(u8), 3);
+   body.push_back(0x0b);
+ }
+ 
+@@ -4093,11 +4160,7 @@ void EmitWriteU16MaybeDirect(std::vector<u8>& body, const WasmStateLayout& layou
+   body.push_back(0x00);
+   EmitU32Leb(body, 0);
+   body.push_back(0x05);
+-  EmitLocalGet(body, 0);
+-  EmitLocalGet(body, 1);
+-  EmitLocalGet(body, 2);
+-  body.push_back(0x10);
+-  EmitU32Leb(body, 5);
++  EmitIntStoreSlowPath(body, layout, sizeof(u16), 5);
+   body.push_back(0x0b);
+ }
+ 

@@ -4,7 +4,12 @@
 bool helper_disabled = false, s_ppc_block_profile_enabled = false;
 u32 helper_checks = 0, s_ppc_profile_total_blocks = 0, profile_records = 0;
 constexpr u32 DOLPHIN_WEB_DISABLE_BLOCK_REDISPATCH = 1, PPC_PROFILE_SAMPLE_MASK = 1023;
-bool DolphinWebHelperDisabled(u32) { ++helper_checks; return helper_disabled; }
+// The compact dispatch table is stubbed out below, so only the redispatch policy is counted.
+constexpr u32 DOLPHIN_WEB_DISABLE_COMPACT_DISPATCH = 2;
+bool DolphinWebHelperDisabled(u32 bit) {
+  if (bit != DOLPHIN_WEB_DISABLE_BLOCK_REDISPATCH) return false;
+  ++helper_checks; return helper_disabled;
+}
 void ApplyRequestedWasmPolicy(CachedInterpreter&) {}
 const L::Context* expected_context_at_profile = nullptr;
 void RecordPpcBlockProfile(u32, u32) { require(L::active_context == expected_context_at_profile, "source context must close before profiler hook"); ++profile_records; }

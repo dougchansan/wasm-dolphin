@@ -1,0 +1,39 @@
+diff --git a/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp b/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp
+index ebb21307c8..b969f66a2c 100644
+--- a/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp
++++ b/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp
+@@ -281,6 +281,8 @@ constexpr u32 DOLPHIN_WEB_DISABLE_COMPILE_THROTTLE = 1u << 22; // §28ce cap JIT
+ constexpr u32 DOLPHIN_WEB_DISABLE_WASM_BATCH = 1u << 26;
+ // Kill switch for the branch-hint section on JIT block modules.
+ constexpr u32 DOLPHIN_WEB_DISABLE_WASM_BRANCH_HINTS = 1u << 27;
++// Kill switch for the rotate form of the JIT's 32-bit byte swap.
++constexpr u32 DOLPHIN_WEB_DISABLE_WASM_ROTATE_BSWAP = 1u << 29;
+ // §28cz fastmem bounds-check HOIST. ENABLE polarity (NOT a disable bit): the
+ // per-block range-check hoist is emitted ONLY when this bit is SET. Default
+ // mask 0 → feature OFF → byte-identical codegen to today. ?fastmemhoist=1 opts
+@@ -3621,6 +3623,25 @@ void EmitL1Address(std::vector<u8>& body, const WasmStateLayout& layout)
+ 
+ void EmitBswap32FromLocal(std::vector<u8>& body, u32 local_index)
+ {
++  // Byte reversal as two rotates and two masks:
++  //   (rotl(x, 8) & 0x00ff00ff) | (rotr(x, 8) & 0xff00ff00)
++  // Every guest 32-bit load and store runs this; the shift-and-mask form below
++  // compiles to twice as many machine instructions.
++  if (!DolphinWebHelperDisabled(DOLPHIN_WEB_DISABLE_WASM_ROTATE_BSWAP))
++  {
++    EmitLocalGet(body, local_index);
++    EmitI32Const(body, 8);
++    body.push_back(0x77);  // i32.rotl
++    EmitI32Const(body, 0x00ff00ff);
++    body.push_back(0x71);  // i32.and
++    EmitLocalGet(body, local_index);
++    EmitI32Const(body, 8);
++    body.push_back(0x78);  // i32.rotr
++    EmitI32Const(body, 0xff00ff00);
++    body.push_back(0x71);  // i32.and
++    body.push_back(0x72);  // i32.or
++    return;
++  }
+   EmitLocalGet(body, local_index);
+   EmitI32Const(body, 0xff);
+   body.push_back(0x71);

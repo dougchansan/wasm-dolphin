@@ -1,0 +1,364 @@
+diff --git a/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp b/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp
+index 05a386a..dea8910 100644
+--- a/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp
++++ b/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp
+@@ -285,6 +285,8 @@ constexpr u32 DOLPHIN_WEB_DISABLE_WASM_BRANCH_HINTS = 1u << 27;
+ constexpr u32 DOLPHIN_WEB_DISABLE_WASM_ROTATE_BSWAP = 1u << 29;
+ // Kill switch for the inline write-gather-pipe path on integer stores.
+ constexpr u32 DOLPHIN_WEB_DISABLE_WASM_GATHER_PIPE_INT_STORE = 1u << 28;
++// Kill switch for the inline MEM2 (Wii 0x90000000) path on integer loads and stores.
++constexpr u32 DOLPHIN_WEB_DISABLE_WASM_MEM2_DIRECT = 1u << 18;
+ // Kill switch for the structural branch-hint scan (falls back to byte patterns).
+ constexpr u32 DOLPHIN_WEB_DISABLE_WASM_STRUCTURAL_HINTS = 1u << 30;
+ // §28cz fastmem bounds-check HOIST. ENABLE polarity (NOT a disable bit): the
+@@ -2627,6 +2629,8 @@ struct WasmStateLayout
+   u32 ram_size_real;
+   u32 l1_base;
+   u32 l1_size;
++  u32 exram_base = 0;
++  u32 exram_size_real = 0;
+ };
+ 
+ constexpr u32 WASM_IMPORT_FASTCHECK_GPFIFO_INDEX = 14;
+@@ -3641,6 +3645,8 @@ void EmitSetEffectiveAddressXLocal(std::vector<u8>& body, const WasmStateLayout&
+   EmitLocalSet(body, 1);
+ }
+ 
++bool UseMem2Direct(const WasmStateLayout& layout, u32 size);
++
+ void EmitIsMem1Address(std::vector<u8>& body, const WasmStateLayout& layout)
+ {
+   EmitLocalGet(body, 1);
+@@ -3650,6 +3656,8 @@ void EmitIsMem1Address(std::vector<u8>& body, const WasmStateLayout& layout)
+   body.push_back(0x4d);
+ }
+ 
++// Despite the name, also accepts MEM2 when the MEM2 direct path is on;
++// EmitRamAddress resolves either bank.
+ void EmitIsMem1AddressForSize(std::vector<u8>& body, const WasmStateLayout& layout, u32 bytes)
+ {
+   EmitLocalGet(body, 1);
+@@ -3657,6 +3665,17 @@ void EmitIsMem1AddressForSize(std::vector<u8>& body, const WasmStateLayout& layo
+   body.push_back(0x71);
+   EmitI32Const(body, layout.ram_size_real - bytes);
+   body.push_back(0x4d);
++  if (UseMem2Direct(layout, bytes))
++  {
++    EmitLocalGet(body, 1);
++    EmitI32Const(body, 0x3fffffff);
++    body.push_back(0x71);
++    EmitI32Const(body, 0x10000000);
++    body.push_back(0x6b);  // i32.sub
++    EmitI32Const(body, layout.exram_size_real - bytes);
++    body.push_back(0x4d);  // i32.le_u
++    body.push_back(0x72);  // i32.or
++  }
+ }
+ 
+ void EmitIsL1CacheAddressForSize(std::vector<u8>& body, const WasmStateLayout& layout, u32 bytes)
+@@ -3699,6 +3718,19 @@ void EmitRamOffset(std::vector<u8>& body)
+ 
+ void EmitRamAddress(std::vector<u8>& body, const WasmStateLayout& layout)
+ {
++  if (UseMem2Direct(layout, 1))
++  {
++    // Masked offsets at or above 0x10000000 are MEM2.
++    EmitI32Const(body, layout.exram_base - 0x10000000);
++    EmitI32Const(body, layout.ram_base);
++    EmitRamOffset(body);
++    EmitI32Const(body, 0x10000000);
++    body.push_back(0x4f);  // i32.ge_u
++    body.push_back(0x1b);  // select
++    EmitRamOffset(body);
++    body.push_back(0x6a);
++    return;
++  }
+   EmitI32Const(body, layout.ram_base);
+   EmitRamOffset(body);
+   body.push_back(0x6a);
+@@ -3998,6 +4030,45 @@ void EmitStoreZeroU32ToRamAddress(std::vector<u8>& body, const WasmStateLayout&
+   EmitU32Leb(body, byte_offset);
+ }
+ 
++// MEM2 offset of the masked address in local 3: the Wii maps 0x90000000 and
++// 0xD0000000 to physical 0x10000000, the same BAT assumption the MEM1 path makes.
++bool UseMem2Direct(const WasmStateLayout& layout, u32 size)
++{
++  return layout.exram_base != 0 && layout.exram_size_real >= size &&
++         !DolphinWebHelperDisabled(DOLPHIN_WEB_DISABLE_WASM_MEM2_DIRECT);
++}
++
++void EmitMem2Offset(std::vector<u8>& body)
++{
++  EmitLocalGet(body, 3);
++  EmitI32Const(body, 0x10000000);
++  body.push_back(0x6b);  // i32.sub
++}
++
++// Opens `if` on (masked address is a size-byte MEM2 access) and pushes the
++// host address for the then-arm. The caller emits the access, `else`, the
++// slow path and `end`.
++void EmitMem2DirectIf(std::vector<u8>& body, const WasmStateLayout& layout, u32 size,
++                      u8 block_type)
++{
++  EmitMem2Offset(body);
++  EmitI32Const(body, layout.exram_size_real - size);
++  body.push_back(0x4d);  // i32.le_u
++  body.push_back(0x04);
++  body.push_back(block_type);
++  EmitI32Const(body, layout.exram_base);
++  EmitMem2Offset(body);
++  body.push_back(0x6a);
++}
++
++void EmitReadSlowCall(std::vector<u8>& body, u32 import_index)
++{
++  EmitLocalGet(body, 0);
++  EmitLocalGet(body, 1);
++  body.push_back(0x10);
++  EmitU32Leb(body, import_index);
++}
++
+ void EmitReadU32MaybeDirect(std::vector<u8>& body, const WasmStateLayout& layout)
+ {
+   EmitLocalGet(body, 1);
+@@ -4018,10 +4089,22 @@ void EmitReadU32MaybeDirect(std::vector<u8>& body, const WasmStateLayout& layout
+   EmitLocalSet(body, 2);
+   EmitBswap32FromLocal(body, 2);
+   body.push_back(0x05);
+-  EmitLocalGet(body, 0);
+-  EmitLocalGet(body, 1);
+-  body.push_back(0x10);
+-  EmitU32Leb(body, 0);
++  if (UseMem2Direct(layout, sizeof(u32)))
++  {
++    EmitMem2DirectIf(body, layout, sizeof(u32), 0x7f);
++    body.push_back(0x28);
++    body.push_back(0x00);
++    EmitU32Leb(body, 0);
++    EmitLocalSet(body, 2);
++    EmitBswap32FromLocal(body, 2);
++    body.push_back(0x05);
++    EmitReadSlowCall(body, 0);
++    body.push_back(0x0b);
++  }
++  else
++  {
++    EmitReadSlowCall(body, 0);
++  }
+   body.push_back(0x0b);
+ }
+ 
+@@ -4043,10 +4126,20 @@ void EmitReadU8MaybeDirect(std::vector<u8>& body, const WasmStateLayout& layout)
+   body.push_back(0x00);
+   EmitU32Leb(body, 0);
+   body.push_back(0x05);
+-  EmitLocalGet(body, 0);
+-  EmitLocalGet(body, 1);
+-  body.push_back(0x10);
+-  EmitU32Leb(body, 2);
++  if (UseMem2Direct(layout, sizeof(u8)))
++  {
++    EmitMem2DirectIf(body, layout, sizeof(u8), 0x7f);
++    body.push_back(0x2d);
++    body.push_back(0x00);
++    EmitU32Leb(body, 0);
++    body.push_back(0x05);
++    EmitReadSlowCall(body, 2);
++    body.push_back(0x0b);
++  }
++  else
++  {
++    EmitReadSlowCall(body, 2);
++  }
+   body.push_back(0x0b);
+ }
+ 
+@@ -4070,10 +4163,22 @@ void EmitReadU16MaybeDirect(std::vector<u8>& body, const WasmStateLayout& layout
+   EmitLocalSet(body, 2);
+   EmitBswap16FromLocal(body, 2);
+   body.push_back(0x05);
+-  EmitLocalGet(body, 0);
+-  EmitLocalGet(body, 1);
+-  body.push_back(0x10);
+-  EmitU32Leb(body, 4);
++  if (UseMem2Direct(layout, sizeof(u16)))
++  {
++    EmitMem2DirectIf(body, layout, sizeof(u16), 0x7f);
++    body.push_back(0x2f);
++    body.push_back(0x00);
++    EmitU32Leb(body, 0);
++    EmitLocalSet(body, 2);
++    EmitBswap16FromLocal(body, 2);
++    body.push_back(0x05);
++    EmitReadSlowCall(body, 4);
++    body.push_back(0x0b);
++  }
++  else
++  {
++    EmitReadSlowCall(body, 4);
++  }
+   body.push_back(0x0b);
+ }
+ 
+@@ -4112,7 +4217,21 @@ void EmitWriteU32MaybeDirect(std::vector<u8>& body, const WasmStateLayout& layou
+   body.push_back(0x00);
+   EmitU32Leb(body, 0);
+   body.push_back(0x05);
+-  EmitIntStoreSlowPath(body, layout, sizeof(u32), 1);
++  if (UseMem2Direct(layout, sizeof(u32)))
++  {
++    EmitMem2DirectIf(body, layout, sizeof(u32), 0x40);
++    EmitBswap32FromLocal(body, 2);
++    body.push_back(0x36);
++    body.push_back(0x00);
++    EmitU32Leb(body, 0);
++    body.push_back(0x05);
++    EmitIntStoreSlowPath(body, layout, sizeof(u32), 1);
++    body.push_back(0x0b);
++  }
++  else
++  {
++    EmitIntStoreSlowPath(body, layout, sizeof(u32), 1);
++  }
+   body.push_back(0x0b);
+ }
+ 
+@@ -4135,7 +4254,21 @@ void EmitWriteU8MaybeDirect(std::vector<u8>& body, const WasmStateLayout& layout
+   body.push_back(0x00);
+   EmitU32Leb(body, 0);
+   body.push_back(0x05);
+-  EmitIntStoreSlowPath(body, layout, sizeof(u8), 3);
++  if (UseMem2Direct(layout, sizeof(u8)))
++  {
++    EmitMem2DirectIf(body, layout, sizeof(u8), 0x40);
++    EmitLocalGet(body, 2);
++    body.push_back(0x3a);
++    body.push_back(0x00);
++    EmitU32Leb(body, 0);
++    body.push_back(0x05);
++    EmitIntStoreSlowPath(body, layout, sizeof(u8), 3);
++    body.push_back(0x0b);
++  }
++  else
++  {
++    EmitIntStoreSlowPath(body, layout, sizeof(u8), 3);
++  }
+   body.push_back(0x0b);
+ }
+ 
+@@ -4160,7 +4293,21 @@ void EmitWriteU16MaybeDirect(std::vector<u8>& body, const WasmStateLayout& layou
+   body.push_back(0x00);
+   EmitU32Leb(body, 0);
+   body.push_back(0x05);
+-  EmitIntStoreSlowPath(body, layout, sizeof(u16), 5);
++  if (UseMem2Direct(layout, sizeof(u16)))
++  {
++    EmitMem2DirectIf(body, layout, sizeof(u16), 0x40);
++    EmitBswap16FromLocal(body, 2);
++    body.push_back(0x3b);
++    body.push_back(0x00);
++    EmitU32Leb(body, 0);
++    body.push_back(0x05);
++    EmitIntStoreSlowPath(body, layout, sizeof(u16), 5);
++    body.push_back(0x0b);
++  }
++  else
++  {
++    EmitIntStoreSlowPath(body, layout, sizeof(u16), 5);
++  }
+   body.push_back(0x0b);
+ }
+ 
+@@ -9439,6 +9586,33 @@ static void FastUpdateCR0(PowerPC::PowerPCState& ppc_state, u32 value)
+   ppc_state.cr.fields[0] = cr_val;
+ }
+ 
++// Host pointer for a size-byte guest access to MEM1, or to MEM2 (0x90000000 /
++// 0xD0000000) on the Wii, under the same BAT assumption the MEM1 path makes.
++static bool ResolveFastRam(Core::System& system, u32 address, u32 bytes, u8** base, u32* offset)
++{
++  auto& memory = system.GetMemory();
++  const u32 masked = address & 0x3fffffff;
++  u8* ram = memory.GetRAM();
++  const u32 ram_size = memory.GetRamSizeReal();
++  if (ram != nullptr && masked < ram_size && ram_size - masked >= bytes)
++  {
++    *base = ram;
++    *offset = masked;
++    return true;
++  }
++  u8* exram = memory.GetEXRAM();
++  const u32 exram_offset = masked - 0x10000000;
++  const u32 exram_size = memory.GetExRamSizeReal();
++  if (exram != nullptr && exram_offset < exram_size && exram_size - exram_offset >= bytes &&
++      !DolphinWebHelperDisabled(DOLPHIN_WEB_DISABLE_WASM_MEM2_DIRECT))
++  {
++    *base = exram;
++    *offset = exram_offset;
++    return true;
++  }
++  return false;
++}
++
+ static bool TryFastRamWordLoadStore(Core::System& system, PowerPC::PowerPCState& ppc_state,
+                                     UGeckoInstruction inst)
+ {
+@@ -9459,11 +9633,10 @@ static bool TryFastRamWordLoadStore(Core::System& system, PowerPC::PowerPCState&
+                 ((update || inst.RA) ? ppc_state.gpr[inst.RA] + u32(inst.SIMM_16) :
+                                        u32(inst.SIMM_16));
+ 
+-  u8* ram = system.GetMemory().GetRAM();
+-  const u32 offset = address & 0x3fffffff;
+-  const u32 ram_size = system.GetMemory().GetRamSizeReal();
+-  const bool in_ram = !ppc_state.msr.LE && ram != nullptr && offset < ram_size &&
+-                      ram_size - offset >= sizeof(u32);
++  u8* ram = nullptr;
++  u32 offset = 0;
++  const bool in_ram =
++      !ppc_state.msr.LE && ResolveFastRam(system, address, sizeof(u32), &ram, &offset);
+ 
+   if (load)
+   {
+@@ -9536,12 +9709,11 @@ static bool TryFastRamByteHalfLoadStore(Core::System& system, PowerPC::PowerPCSt
+                 ((update || inst.RA) ? ppc_state.gpr[inst.RA] + u32(inst.SIMM_16) :
+                                        u32(inst.SIMM_16));
+ 
+-  u8* ram = system.GetMemory().GetRAM();
+-  const u32 offset = address & 0x3fffffff;
+-  const u32 ram_size = system.GetMemory().GetRamSizeReal();
++  u8* ram = nullptr;
++  u32 offset = 0;
+   const u32 bytes = (load_half || store_half) ? sizeof(u16) : sizeof(u8);
+-  const bool in_ram = !ppc_state.msr.LE && ram != nullptr && offset < ram_size &&
+-                      ram_size - offset >= bytes;
++  const bool in_ram =
++      !ppc_state.msr.LE && ResolveFastRam(system, address, bytes, &ram, &offset);
+ 
+   if (load_byte)
+   {
+@@ -9970,12 +10142,11 @@ static bool TryFastRamFloatLoadStore(Core::System& system, PowerPC::PowerPCState
+     return true;
+   }
+ 
+-  u8* ram = system.GetMemory().GetRAM();
+-  const u32 offset = address & 0x3fffffff;
+-  const u32 ram_size = system.GetMemory().GetRamSizeReal();
++  u8* ram = nullptr;
++  u32 offset = 0;
+   const u32 bytes = load_double ? sizeof(u64) : sizeof(u32);
+   const bool in_ram =
+-      !ppc_state.msr.LE && ram != nullptr && offset < ram_size && ram_size - offset >= bytes;
++      !ppc_state.msr.LE && ResolveFastRam(system, address, bytes, &ram, &offset);
+ 
+   if (load_single)
+   {
+@@ -11533,6 +11704,8 @@ bool CachedInterpreter::TryWriteWasmBlock(u32 nextPC)
+       m_system.GetMemory().GetRamSizeReal(),
+       static_cast<u32>(reinterpret_cast<std::uintptr_t>(m_system.GetMemory().GetL1Cache())),
+       m_system.GetMemory().GetL1CacheSize(),
++      static_cast<u32>(reinterpret_cast<std::uintptr_t>(m_system.GetMemory().GetEXRAM())),
++      m_system.GetMemory().GetEXRAM() ? m_system.GetMemory().GetExRamSizeReal() : 0,
+   };
+   const bool write_npc =
+       did_merge ? merge_write_npc : (compiled_entire_block && !compiled_block_ends_with_branch);

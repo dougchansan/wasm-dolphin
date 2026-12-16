@@ -43,12 +43,20 @@ git clone https://github.com/dougchansan/wasm-dolphin && cd wasm-dolphin && npm 
 SharedArrayBuffer needs) and opens the page in your default browser. Then
 **drag a disc image onto the page**.
 
-That is the whole setup. Two variants if you need them:
+That is the whole setup. Three variants if you need them:
 
 ```bash
+npm run play:vcache  # Windows, Ryzen with 3D V-Cache on one CCD: pin Chrome to it
 npm start            # same server, but don't open a browser
 PORT=9000 npm start  # pick the port (default 8080; it steps up if taken)
 ```
+
+`play:vcache` is for CPUs such as the 9950X3D, where only some cores have the
+large cache ([why it matters](#benchmark-mario-kart-wii-live-race-on-videowgpu)).
+It opens a separate Chrome profile, because a Chrome that is already running
+would take over the launch and ignore the pinning. Settings, saves, and the JIT
+cache start empty there and are kept between launches. On any other machine it
+opens your default browser normally.
 
 <details>
 <summary>No git? Download the ZIP instead</summary>
@@ -135,6 +143,8 @@ configuration.
 | Presenter | WebGPU | Which browser API blits the finished frame onto the canvas. Falls back to *WebGL* / *Canvas 2D* where WebGPU is unavailable. | `presenter=webgpu` |
 | Frame queue | 4 frames | How many frames the paced presenter buffers before painting. Deeper is smoother but adds latency. | `queue=4` |
 | Pacing | Tick | When the canvas repaints. **Tick** paints each new frame immediately *and* re-paints the last good frame on a steady 16.7ms tick, so the canvas keeps refreshing while the rasterizer repeats frames. | `pacing=tick` |
+| Frame hold | Off | Hardware WebGPU only. Holds early frames for up to this long to even out frame timing, at the cost of that much input lag. Switches itself off when the game drops below about 96% speed. See [Smoother frame timing](#smoother-frame-timing). | `presenthold=8` |
+| Steady timer | on | Windows only. Makes the core's short waits end on time in Chrome. No added input lag, a little extra CPU. | `steadytimer=0` to disable |
 | Raster quality | Balanced | How much the software rasterizer and XFB encode are thinned. **Balanced** shades one sample per 2×2 cell; see [Raster quality](#raster-quality-fastsw). | `fastsw=1` |
 | JIT tier | Guarded | Which PPC→WASM blocks the JIT is allowed to emit. **Guarded** is the conservative set; *Mixed experimental* widens it (same as `wasmjit=2`). | `jittier=guarded` |
 | WASM JIT | on | The PPC→WASM JIT itself. Off falls back to Dolphin's `CachedInterpreter`. | `wasmjit=1` |
@@ -144,6 +154,24 @@ configuration.
 
 Settings left at their default are stripped from the URL rather than written
 into it, so a bare `/` and the values above are the same run.
+
+### Smoother frame timing
+
+The steady timer is on by default on Windows; `?video=wgpu&presenthold=8` adds
+the frame hold. Together they even out frames on the hardware
+WebGPU renderer. Share of frames shown more than 4 ms away from the ideal
+16.7 ms gap, while running at full speed on a Ryzen 9 9950X3D:
+
+| | Both off | Steady timer | Frame hold (8 ms) | Both |
+|---|---:|---:|---:|---:|
+| Melee battle | 14–17% | 7.2% | 10.4% | 4.5% |
+| Mario Kart Wii race | 13–15% | 12.4% | 9.5% | 8.7% |
+
+Each option was switched every 10 seconds within a run to cancel out
+background load. The Mario Kart Wii figures rest on only 4–8 full-speed
+stretches each. Times are when the frame was submitted, not when the monitor
+showed it. Below full speed neither option is a fix: the frames themselves
+arrive late.
 
 Every setting is also a URL parameter, so any configuration is a shareable
 link. See [rendering modes](docs/rendering-modes.md) and
@@ -313,6 +341,47 @@ completed unique samples and any ring-busy drops. `?wgpuvisual=0` opts a
 hardware run back out for perf-attribution work that must not pay the GPU pass
 and mapped readback; with the readback off, the path reports its sample source
 as `unsampled` rather than claiming an `xfb-hash` it never took.
+
+#### Benchmark: Mario Kart Wii live race on `video=wgpu`
+
+The current tuning target is Mario Kart Wii from a mid-race save state on the
+hardware WebGPU path, measured with [`tools/perf-ab.mjs`](tools/perf-ab.mjs):
+headed Chrome, AMD GPU, browser pinned to one CCD, 40 s per run, emulated
+frames advanced per 60 s of wall time (3600 = full speed).
+
+Speed depends heavily on which CPU cores Chrome runs on. On the test machine,
+a Ryzen with two core groups (CCDs) of which only one has the large 3D V-Cache,
+the same core measured on 2026-12-12 with other programs running:
+
+| Chrome runs on | Frames / 60 s | Share of full speed |
+|---|---:|---:|
+| V-Cache CCD | 3,517–3,601 (6 runs) | 98–100% |
+| No pinning | 2,170–2,567 (10 runs) | 60–71% |
+
+These runs reuse a warm JIT cache; from a cold cache the race took
+about 10 s in one run and 65 s in another to get close to full speed. Shortly
+after a reboot it also reached full speed without pinning.
+
+The latest CPU-thread fast paths, each measured on the smaller-cache CCD as the
+same build with its disable bit on vs off:
+
+| Patch | What it does | Disable bit | Median gain | Pairs faster |
+|---|---|---|---:|---:|
+| 0076 | Integer stores to the GPU command pipe go straight into its buffer | `0x10000000` | +8.0% | 8 of 8 |
+| 0077 | Wii MEM2 loads and stores skip the emulated-memory call | `0x40000` | +4.4% | 10 of 12 |
+| 0078 | Float and paired-single instructions repeat fewer MSR, HID2 and GQR checks | `0x1090000` | +4.5% | 54 of 68 |
+| 0079 | Register save/restore helpers and byte copies run natively | `0x80000000` | +1.9% | 12 of 12 |
+| 0080 | Next JIT block looked up in a compact table first | `0x02000000` with `wgpuclearrect=1` | +4.7% | 12 of 12 |
+| 0081 | Short integer block endings run as one callback | (shares bit 25; measured with a temporary switch) | +3.5% | 12 of 12 |
+| 0082 | Float memory checked with one guard, MEM1 tested first | (shares bit 25; measured with a temporary switch) | +2.0% to +2.9% | 31 of 44 |
+| 0083 | Integer CR fields written once and forwarded to the next branch | (shares bit 25; measured with a temporary switch) | +1.0% to +2.7% | 43 of 60 |
+| 0084 | Plain integer loads and stores skip runtime form decoding | (shares bit 25; measured with a temporary switch) | +0.6% to +2.3% | 45 of 60 |
+| 0080 + 0081 | `DISABLE=0x02000000` with `wgpuclearrect=1` vs default | — | +9.2% | 12 of 12 |
+| 0076 + 0077 | `DISABLE=0x10040000` vs default | — | +8.7% | 8 of 10 |
+
+The emulated CPU thread is the bottleneck here; the GPU thread mostly idles.
+Absolute numbers are machine-specific; compare builds only with paired A/B
+runs on one machine, toggling a disable bit inside one build where possible.
 
 This path needs Dolphin's shaders in WGSL. Dolphin generates GLSL → glslang
 compiles it to SPIR-V (in C++) → the Rust crate below does the final hop.
@@ -493,7 +562,7 @@ built from. The core `.wasm` in this repository is built from:
 
 - upstream Dolphin at commit
   [`e22551ea`](https://github.com/dolphin-emu/dolphin/commit/e22551eae1c84a7e4d0b6a5c519ef4ed4ef69df1),
-- plus the 54 patches in [`patches/dolphin-wasm/snapshot/`](patches/dolphin-wasm/snapshot),
+- plus the 75 patches in [`patches/dolphin-wasm/snapshot/`](patches/dolphin-wasm/snapshot),
 - plus the C-ABI shim in [`core/upstream/`](core/upstream) and the build driver
   in [`tools/`](tools).
 

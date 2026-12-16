@@ -1,0 +1,336 @@
+diff --git a/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp b/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp
+index 8d659329e694f5a17284bc387600a25b21270f59..fa367fb88d34911d5ab3188620ff054c012a5f5f 100644
+--- a/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp
++++ b/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp
+@@ -295,6 +295,9 @@ constexpr u32 DOLPHIN_WEB_DISABLE_WASM_FP_STATE_LOCALS = 1u << 19;
+ // Kill switch for dropping the MSR.FP test on float instructions that follow
+ // another float instruction in the same block.
+ constexpr u32 DOLPHIN_WEB_DISABLE_WASM_FP_GUARD_ELISION = 1u << 24;
++// Kill switch for running the compiler's register save/restore helpers and the
++// byte-copy loop natively instead of as JIT blocks.
++constexpr u32 DOLPHIN_WEB_DISABLE_LEAF_HELPERS = 1u << 31;
+ // Kill switch for the structural branch-hint scan (falls back to byte patterns).
+ constexpr u32 DOLPHIN_WEB_DISABLE_WASM_STRUCTURAL_HINTS = 1u << 30;
+ // §28cz fastmem bounds-check HOIST. ENABLE polarity (NOT a disable bit): the
+@@ -8642,6 +8645,15 @@ void CachedInterpreter::ExecuteOneBlock([[maybe_unused]] bool allow_redispatch)
+       EndBlock<false>(ppc_state, *reinterpret_cast<const EndBlockOperands<false>*>(payload));
+       break;
+     }
++    if (callback == AnyCallbackCast(FastLeafHelper))
++    {
++      if (FastLeafHelper(ppc_state, *reinterpret_cast<const LeafHelperOperands*>(payload)))
++      {
++        normal_entry = payload + sizeof(LeafHelperOperands);
++        continue;
++      }
++      break;
++    }
+ #endif
+     if (callback == AnyCallbackCast(Interpret<false>)) [[likely]]
+     {
+@@ -9426,6 +9438,112 @@ bool CachedInterpreter::TryWriteOsInterruptFunction(u32 index, PowerPC::PowerPCM
+   return true;
+ }
+ 
++namespace
++{
++enum LeafHelperKind : u32
++{
++  LEAF_SAVE_GPRS,
++  LEAF_RESTORE_GPRS,
++  LEAF_SAVE_FPRS,
++  LEAF_RESTORE_FPRS,
++  LEAF_COPY_BYTES,
++};
++}  // namespace
++
++// Matches two things every CodeWarrior title spends time in:
++//  - _savegpr_N / _restgpr_N / _savefpr_N / _restfpr_N: a run of stw/lwz/stfd/lfd
++//    rN..r31 at consecutive offsets from one register, then blr. Each N is its own
++//    entry point, and so its own block.
++//  - memcpy's inner loop: lbzu/stbu/addic./bne, stepping up or down by one byte.
++bool CachedInterpreter::TryWriteLeafHelper(PowerPC::PowerPCManager& power_pc)
++{
++  if (DolphinWebHelperDisabled(DOLPHIN_WEB_DISABLE_LEAF_HELPERS) || IsDebuggingEnabled() ||
++      IsBranchWatchEnabled() || IsProfilingEnabled() || jo.memcheck)
++  {
++    return false;
++  }
++
++  const u32 size = code_block.m_num_instructions;
++  if (size < 4 || size > 19 || code_block.m_broken)
++    return false;
++
++  const u32 start = m_code_buffer[0].address;
++  u32 cycles = 0;
++  for (u32 i = 0; i < size; ++i)
++  {
++    const PPCAnalyst::CodeOp& op = m_code_buffer[i];
++    if (op.skip || op.address != start + i * 4 ||
++        HLE::TryReplaceFunction(m_ppc_symbol_db, op.address, PowerPC::CoreMode::JIT))
++    {
++      return false;
++    }
++    cycles += op.opinfo->num_cycles;
++  }
++
++  const UGeckoInstruction first = m_code_buffer[0].inst;
++  const UGeckoInstruction last = m_code_buffer[size - 1].inst;
++
++  if (last.hex == 0x4e800020)  // blr
++  {
++    const u32 count = size - 1;
++    u32 kind;
++    switch (first.OPCD)
++    {
++    case 36:  // stw
++      kind = LEAF_SAVE_GPRS;
++      break;
++    case 32:  // lwz
++      kind = LEAF_RESTORE_GPRS;
++      break;
++    case 54:  // stfd
++      kind = LEAF_SAVE_FPRS;
++      break;
++    case 50:  // lfd
++      kind = LEAF_RESTORE_FPRS;
++      break;
++    default:
++      return false;
++    }
++    const bool is_float = kind == LEAF_SAVE_FPRS || kind == LEAF_RESTORE_FPRS;
++    const s32 stride = is_float ? 8 : 4;
++    if (first.RD + count != 32 || first.RA == 0 || (!is_float && first.RA >= first.RD))
++      return false;
++    for (u32 i = 0; i < count; ++i)
++    {
++      const UGeckoInstruction inst = m_code_buffer[i].inst;
++      if (inst.OPCD != first.OPCD || inst.RA != first.RA || inst.RD != first.RD + i ||
++          inst.SIMM_16 != first.SIMM_16 + static_cast<s32>(i) * stride)
++      {
++        return false;
++      }
++    }
++    Write(FastLeafHelper, {power_pc, start, kind, cycles, first.RD, count, first.RA, 0,
++                           static_cast<s32>(first.SIMM_16)});
++    return true;
++  }
++
++  if (size != 4 || first.OPCD != 35)  // lbzu
++    return false;
++  const UGeckoInstruction store = m_code_buffer[1].inst;
++  const UGeckoInstruction step = m_code_buffer[2].inst;
++  const u32 data = first.RD;
++  const u32 source = first.RA;
++  const u32 target = store.RA;
++  const u32 counter = step.RD;
++  if (store.OPCD != 39 || store.RS != data ||                         // stbu
++      step.OPCD != 13 || step.RA != counter || step.SIMM_16 != -1 ||  // addic. rC, rC, -1
++      last.hex != 0x4082fff4 ||                                       // bne -> lbzu
++      first.SIMM_16 != store.SIMM_16 || (first.SIMM_16 != 1 && first.SIMM_16 != -1) ||
++      source == 0 || target == 0 || source == target || data == source || data == target ||
++      counter == data || counter == source || counter == target)
++  {
++    return false;
++  }
++  Write(FastLeafHelper, {power_pc, start, LEAF_COPY_BYTES, cycles, data, counter, source, target,
++                         static_cast<s32>(first.SIMM_16)});
++  return true;
++}
++
+ bool CachedInterpreter::TryWriteDcbxLoop(u32 index, PowerPC::PowerPCManager& power_pc)
+ {
+   if (DolphinWebHelperDisabled(DOLPHIN_WEB_DISABLE_DCBXLOOP))
+@@ -11106,6 +11224,107 @@ s32 CachedInterpreter::FastMeleeTitleLoop(PowerPC::PowerPCState& ppc_state,
+   return 0;
+ }
+ 
++// Returns non-zero, with no state changed, when the plain callbacks must run instead.
++s32 CachedInterpreter::FastLeafHelper(PowerPC::PowerPCState& ppc_state,
++                                      const LeafHelperOperands& operands)
++{
++  [[maybe_unused]] const auto& [power_pc, current_pc, kind, cycles, first_reg, count, base_reg, target_reg, offset] =
++      operands;
++  constexpr s32 fallback = sizeof(AnyCallback) + sizeof(LeafHelperOperands);
++  auto& system = Core::System::GetInstance();
++  if (ppc_state.msr.LE)
++    return fallback;
++
++  u8* ram = nullptr;
++  u32 ram_offset = 0;
++
++  if (kind == LEAF_COPY_BYTES)
++  {
++    // Stop where the block loop would: at the end of the copy or of the timing slice.
++    const u32 remaining = ppc_state.gpr[count];
++    const u32 budget =
++        ppc_state.downcount > 0 ? (static_cast<u32>(ppc_state.downcount) + cycles - 1) / cycles : 1;
++    const u32 passes = remaining == 0 ? 1 : std::min(remaining, budget);
++    const u32 span = (passes - 1) * static_cast<u32>(offset);
++    const u32 source = ppc_state.gpr[base_reg] + offset;
++    const u32 target = ppc_state.gpr[target_reg] + offset;
++    u8* target_ram = nullptr;
++    u32 target_offset = 0;
++    if (!ResolveFastRam(system, offset > 0 ? source : source + span, passes, &ram, &ram_offset) ||
++        !ResolveFastRam(system, offset > 0 ? target : target + span, passes, &target_ram,
++                        &target_offset))
++    {
++      return fallback;
++    }
++    const u8* from = ram + ram_offset + (offset > 0 ? 0 : passes - 1);
++    u8* to = target_ram + target_offset + (offset > 0 ? 0 : passes - 1);
++    u8 value = 0;
++    for (u32 i = 0; i < passes; ++i, from += offset, to += offset)
++      *to = value = *from;
++
++    const u32 result = remaining - passes;
++    ppc_state.gpr[first_reg] = value;
++    ppc_state.gpr[base_reg] = source + span;
++    ppc_state.gpr[target_reg] = target + span;
++    ppc_state.gpr[count] = result;
++    ppc_state.SetCarry(remaining != 0);
++    FastUpdateCR0(ppc_state, result);
++    ppc_state.pc = ppc_state.npc = result != 0 ? current_pc : current_pc + 16;
++    ppc_state.downcount -= static_cast<int>(cycles * passes);
++    UpdatePerformanceMonitorIfNeeded(cycles * passes, 2 * passes, 0, ppc_state);
++    return 0;
++  }
++
++  const bool is_float = kind == LEAF_SAVE_FPRS || kind == LEAF_RESTORE_FPRS;
++  const u32 address = ppc_state.gpr[base_reg] + offset;
++  // Float accesses to a misaligned address raise an alignment exception.
++  if (is_float && (!ppc_state.msr.FP || (address & 3) != 0))
++    return fallback;
++  if (!ResolveFastRam(system, address, count * (is_float ? 8 : 4), &ram,
++                      &ram_offset))
++  {
++    return fallback;
++  }
++  u8* memory = ram + ram_offset;
++  switch (kind)
++  {
++  case LEAF_SAVE_GPRS:
++    for (u32 reg = first_reg; reg < 32; ++reg, memory += 4)
++    {
++      const u32 value = Common::swap32(ppc_state.gpr[reg]);
++      std::memcpy(memory, &value, sizeof(value));
++    }
++    break;
++  case LEAF_RESTORE_GPRS:
++    for (u32 reg = first_reg; reg < 32; ++reg, memory += 4)
++    {
++      u32 value;
++      std::memcpy(&value, memory, sizeof(value));
++      ppc_state.gpr[reg] = Common::swap32(value);
++    }
++    break;
++  case LEAF_SAVE_FPRS:
++    for (u32 reg = first_reg; reg < 32; ++reg, memory += 8)
++    {
++      const u64 value = Common::swap64(ppc_state.ps[reg].PS0AsU64());
++      std::memcpy(memory, &value, sizeof(value));
++    }
++    break;
++  default:
++    for (u32 reg = first_reg; reg < 32; ++reg, memory += 8)
++    {
++      u64 value;
++      std::memcpy(&value, memory, sizeof(value));
++      ppc_state.ps[reg].SetPS0(Common::swap64(value));
++    }
++    break;
++  }
++  ppc_state.pc = ppc_state.npc = LR(ppc_state) & ~3u;
++  ppc_state.downcount -= static_cast<int>(cycles);
++  UpdatePerformanceMonitorIfNeeded(cycles, count, is_float ? count : 0, ppc_state);
++  return 0;
++}
++
+ s32 CachedInterpreter::FastOsInterruptFunction(PowerPC::PowerPCState& ppc_state,
+                                                const OsInterruptFunctionOperands& operands)
+ {
+@@ -13384,7 +13603,8 @@ bool CachedInterpreter::DoJit(u32 em_address, JitBlock* b, u32 nextPC)
+   if (auto deferred = s_deferred_wasm_queues.find(this); deferred != s_deferred_wasm_queues.end())
+     deferred->second.Recompiled(em_address, static_cast<u32>(m_ppc_state.feature_flags));
+ #if DOLPHIN_WEB_STATIC_EXIT_LINKS
+-  if (TryWriteWasmBlock(nextPC))
++  // A matched helper runs natively; the plain callbacks below stay as its fallback.
++  if (!TryWriteLeafHelper(power_pc) && TryWriteWasmBlock(nextPC))
+     return !HasWriteFailed();
+ #else
+ #line 12370
+diff --git a/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.h b/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.h
+index b1e2cfcc916679b746a5b401e2bfff08c787d5a1..c76d971a2c9f2dabc0aa7dc383959974a9f9be8d 100644
+--- a/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.h
++++ b/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.h
+@@ -84,6 +84,7 @@ private:
+   bool TryWriteMeleeIdlePollLoop(u32 index, PowerPC::PowerPCManager& power_pc);
+   bool TryWriteMeleeTitleLoop(u32 index, PowerPC::PowerPCManager& power_pc);
+   bool TryWriteOsInterruptFunction(u32 index, PowerPC::PowerPCManager& power_pc);
++  bool TryWriteLeafHelper(PowerPC::PowerPCManager& power_pc);
+   bool TryWriteDcbxLoop(u32 index, PowerPC::PowerPCManager& power_pc);
+ 
+ #ifdef __EMSCRIPTEN__
+@@ -103,6 +104,7 @@ private:
+   struct MeleeTitleLoopOperands;
+   struct OsInterruptFunctionOperands;
+   struct DcbxLoopOperands;
++  struct LeafHelperOperands;
+   struct HLEFunctionOperands;
+   struct WriteBrokenBlockNPCOperands;
+   struct CheckHaltOperands;
+@@ -166,6 +168,8 @@ private:
+                                      const OsInterruptFunctionOperands& operands);
+   static s32 FastOsInterruptFunction(std::ostream& stream,
+                                      const OsInterruptFunctionOperands& operands);
++  static s32 FastLeafHelper(PowerPC::PowerPCState& ppc_state, const LeafHelperOperands& operands);
++  static s32 FastLeafHelper(std::ostream& stream, const LeafHelperOperands& operands);
+   static s32 FastOsInterruptCallBranch(PowerPC::PowerPCState& ppc_state,
+                                        const OsInterruptFunctionOperands& operands);
+   static s32 FastOsInterruptCallBranch(std::ostream& stream,
+@@ -304,6 +308,19 @@ struct CachedInterpreter::OsInterruptFunctionOperands
+   u32 cycles_secondary;
+ };
+ 
++struct CachedInterpreter::LeafHelperOperands
++{
++  PowerPC::PowerPCManager& power_pc;
++  u32 current_pc;
++  u32 kind;
++  u32 cycles;      // whole helper, or one pass of the byte-copy loop
++  u32 first_reg;   // save/restore: first register; copy: data register
++  u32 count;       // save/restore: registers; copy: counter register
++  u32 base_reg;    // save/restore: base register; copy: source pointer
++  u32 target_reg;  // copy: destination pointer
++  s32 offset;      // save/restore: first displacement; copy: step (1 or -1)
++};
++
+ struct CachedInterpreter::DcbxLoopOperands
+ {
+   PowerPC::PowerPCManager& power_pc;
+diff --git a/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter_Disassembler.cpp b/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter_Disassembler.cpp
+index 2185ae96d9517aee5ca191433e140312dd1bcb02..8042788a3337e247f1227b33677b0f19c89302db 100644
+--- a/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter_Disassembler.cpp
++++ b/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter_Disassembler.cpp
+@@ -224,6 +224,13 @@ s32 CachedInterpreter::FastMeleeTitleLoop(std::ostream& stream,
+   return sizeof(AnyCallback) + sizeof(operands);
+ }
+ 
++s32 CachedInterpreter::FastLeafHelper(std::ostream& stream, const LeafHelperOperands& operands)
++{
++  fmt::println(stream, "FastLeafHelper(current_pc=0x{:08x}, kind={}, first_reg={}, count={})",
++               operands.current_pc, operands.kind, operands.first_reg, operands.count);
++  return sizeof(AnyCallback) + sizeof(operands);
++}
++
+ s32 CachedInterpreter::FastOsInterruptFunction(std::ostream& stream,
+                                                const OsInterruptFunctionOperands& operands)
+ {
+@@ -359,6 +366,7 @@ std::size_t CachedInterpreter::Disassemble(const JitBlock& block, std::ostream&
+       LOOKUP_KV(CachedInterpreter::FastMeleeIdlePollLoop),
+       LOOKUP_KV(CachedInterpreter::FastMeleeTitleLoop),
+       LOOKUP_KV(CachedInterpreter::FastOsInterruptFunction),
++      LOOKUP_KV(CachedInterpreter::FastLeafHelper),
+       LOOKUP_KV(CachedInterpreter::FastOsInterruptCallBranch),
+       LOOKUP_KV(CachedInterpreter::FastMeleeInputStatusCallBranch),
+       LOOKUP_KV(CachedInterpreter::FastMeleeStatusFunctionCallBranch),

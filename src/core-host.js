@@ -41,6 +41,8 @@ import {
 import { instantiateDemoCore } from "./wasm/demo-core.js";
 import { createCausalTelemetry, deepMerge } from "./causal-telemetry.js";
 import { legacyTickQueueRequested } from "./presentation-pacing.js";
+import { requestedWgpuPresentHoldMs } from "./wgpu-present-hold.js";
+import { steadyTimerEnabled } from "./settings.js";
 import { requestedGpuCompletionDiagnostics } from "./gpu-completion-telemetry.js";
 import { requestedWgpuDirtyRangeProjection } from "./wgpu-dirty-range-projection.js";
 import { requestedWgpuPassPackageProjection } from "./wgpu-pass-package-projection.js";
@@ -127,6 +129,10 @@ export class EmulatorHost {
       this.videoBackend === "WebGPU-Real"
     );
     this.wgpuReplayBudgetMs = requestedWgpuReplayBudgetMs(window.location.search);
+    this.wgpuPresentHoldMs = requestedWgpuPresentHoldMs(
+      window.location.search,
+      this.videoBackend === "WebGPU-Real"
+    );
     this.wgpuPowerPreference = requestedWgpuPowerPreference(window.location.search);
     this.wgpuAtomicPassReplay = requestedWgpuAtomicPassReplay(window.location.search);
     this.wgpuDiagnosticQuiet = requestedWgpuDiagnosticQuiet(window.location.search);
@@ -402,6 +408,8 @@ export class EmulatorHost {
             wgpuReplayBudgetMs: this.wgpuReplayBudgetMs,
             wgpuPowerPreference: this.wgpuPowerPreference,
             wgpuAtomicPassReplay: this.wgpuAtomicPassReplay,
+            wgpuPresentHoldMs: this.wgpuPresentHoldMs,
+            steadyTimer: steadyTimerEnabled(window.location.search),
             wgpuDiagnosticQuiet: this.wgpuDiagnosticQuiet,
             wgpuProducerProfile: this.wgpuProducerProfile,
             wgpuDrawProfile: this.wgpuDrawProfile,

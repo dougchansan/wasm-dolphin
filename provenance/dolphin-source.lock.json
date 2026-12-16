@@ -25,7 +25,7 @@
       "commit": "01e0577914a75a2569c846778c2f93aa8e6feddd"
     }
   },
-  "patchSeriesSha256": "1268daf685186dd7940e5bc6a6a1993835f12dad26a7aebf5cd8dde093c70fe2",
+  "patchSeriesSha256": "a71f241906bd80887a5e840adb67b232a9408f8104c8af910e8a0d129287dc7a",
   "patches": [
     {
       "order": 1,
@@ -549,6 +549,134 @@
     },
     {
       "order": 66,
+      "cwd": ".",
+      "hashMode": "lf-normalized",
+      "path": "patches/dolphin-wasm/snapshot/0069-jit-pooled-tier-up-block-batching.patch",
+      "size": 14787,
+      "sha256": "b59d444d19dd64f9f795c87218cadec08b5e97f71e8ab3e8e45a92f6fe659bc8"
+    },
+    {
+      "order": 67,
+      "cwd": ".",
+      "hashMode": "lf-normalized",
+      "path": "patches/dolphin-wasm/snapshot/0070-jit-keep-batch-modules-out-of-persistent-cache.patch",
+      "size": 2080,
+      "sha256": "43223d589ebf7a6908bd46d19cc2546243ab3bd598d26fdea59477b0054ff790"
+    },
+    {
+      "order": 68,
+      "cwd": ".",
+      "hashMode": "lf-normalized",
+      "path": "patches/dolphin-wasm/snapshot/0071-jit-dispatch-compiled-blocks-and-block-ends-first.patch",
+      "size": 1506,
+      "sha256": "3ed98de0f26666b9262fba7889a3e6740b19179cacdfc11da9db1066cae217bb"
+    },
+    {
+      "order": 69,
+      "cwd": ".",
+      "hashMode": "lf-normalized",
+      "path": "patches/dolphin-wasm/snapshot/0072-jit-branch-hints-for-guest-memory-fast-paths.patch",
+      "size": 2959,
+      "sha256": "0f65e26ce19a19f34be1fe2f13884b4a6a003d66c2fb142d281a156db7e27cc9"
+    },
+    {
+      "order": 70,
+      "cwd": ".",
+      "hashMode": "lf-normalized",
+      "path": "patches/dolphin-wasm/snapshot/0073-jit-rotate-byte-swap.patch",
+      "size": 1991,
+      "sha256": "6eed0291e6f7751401893f066c9a150f1d7f56ccf051162ac83b0ba265794070"
+    },
+    {
+      "order": 71,
+      "cwd": ".",
+      "hashMode": "lf-normalized",
+      "path": "patches/dolphin-wasm/snapshot/0074-jit-hint-every-cold-helper-call-arm.patch",
+      "size": 7927,
+      "sha256": "b5a2a28ef61e67bf267395364844ee55129c3aaf003ac62f6e330f834dada0ec"
+    },
+    {
+      "order": 72,
+      "cwd": ".",
+      "hashMode": "lf-normalized",
+      "path": "patches/dolphin-wasm/snapshot/0075-jit-os-interrupt-pattern-match.patch",
+      "size": 13206,
+      "sha256": "f99dbadcdd665cfd2a0e366a184b05f4abdc746587bd0cc431bcdfc06ce30bd2"
+    },
+    {
+      "order": 73,
+      "cwd": ".",
+      "hashMode": "lf-normalized",
+      "path": "patches/dolphin-wasm/snapshot/0076-jit-gather-pipe-int-store.patch",
+      "size": 5148,
+      "sha256": "c50f719a3a1c4e76c0582a7766fc56f4fb0f726820d741bb85b7394cb5e4ce2b"
+    },
+    {
+      "order": 74,
+      "cwd": ".",
+      "hashMode": "lf-normalized",
+      "path": "patches/dolphin-wasm/snapshot/0077-jit-mem2-direct.patch",
+      "size": 12713,
+      "sha256": "a664ecea808a3954426a98ad41129be3cb78689331eaee37415e4d36d5ef8064"
+    },
+    {
+      "order": 75,
+      "cwd": ".",
+      "hashMode": "lf-normalized",
+      "path": "patches/dolphin-wasm/snapshot/0078-jit-fp-guard-reduction.patch",
+      "size": 19934,
+      "sha256": "f249c152ab864b3355f543d1100a574578902bb9f83b970bfa7ef68bf63e373d"
+    },
+    {
+      "order": 76,
+      "cwd": ".",
+      "hashMode": "lf-normalized",
+      "path": "patches/dolphin-wasm/snapshot/0079-jit-native-leaf-helpers.patch",
+      "size": 14400,
+      "sha256": "aa838578ed42d86c126436799849f4426d6cd3e34150c3159d94bc00e127abfd"
+    },
+    {
+      "order": 77,
+      "cwd": ".",
+      "hashMode": "lf-normalized",
+      "path": "patches/dolphin-wasm/snapshot/0080-jit-compact-fallback-dispatch.patch",
+      "size": 7617,
+      "sha256": "f926ab2dde21429e20b25bb5f3210aa84d3aa44320faed3815d36767cdf44849"
+    },
+    {
+      "order": 78,
+      "cwd": ".",
+      "hashMode": "lf-normalized",
+      "path": "patches/dolphin-wasm/snapshot/0081-jit-folded-integer-block-ends.patch",
+      "size": 12712,
+      "sha256": "720a353ffe88d8e90c3c0d4475598638f1cd652c13424b27835b47de22d8f302"
+    },
+    {
+      "order": 79,
+      "cwd": ".",
+      "hashMode": "lf-normalized",
+      "path": "patches/dolphin-wasm/snapshot/0082-wasm-fp-memory-bank-select.patch",
+      "size": 12686,
+      "sha256": "c4db3eaa390603eb9824066f1e7d2eb6bacad8224bd9d74df2a5e9fb7a068b72"
+    },
+    {
+      "order": 80,
+      "cwd": ".",
+      "hashMode": "lf-normalized",
+      "path": "patches/dolphin-wasm/snapshot/0083-wasm-compact-integer-cr.patch",
+      "size": 7702,
+      "sha256": "3585ca4c6753fecbcda1a2e6877e820c5b5d2d5770176fbfebf6e98c21e02af8"
+    },
+    {
+      "order": 81,
+      "cwd": ".",
+      "hashMode": "lf-normalized",
+      "path": "patches/dolphin-wasm/snapshot/0084-jit-specialised-integer-dform-access.patch",
+      "size": 6947,
+      "sha256": "114a1e2fe3807e4124332eb8595f97a0a50d0b489aab1120849827f45e5a92b3"
+    },
+    {
+      "order": 82,
       "cwd": "Externals/SFML/SFML",
       "hashMode": "lf-normalized",
       "path": "patches/dolphin-wasm/submodules/0001-sfml-emscripten-config.patch",
@@ -556,7 +684,7 @@
       "sha256": "f82197a21fe982ad83f6ee7bbf5a03839b1cebd4d64da3eab11263842bf61d89"
     },
     {
-      "order": 67,
+      "order": 83,
       "cwd": "Externals/xxhash/xxHash",
       "hashMode": "lf-normalized",
       "path": "patches/dolphin-wasm/submodules/0002-xxhash-wasm-simd-scalar.patch",
