@@ -1,10 +1,10 @@
 {
   "schemaVersion": 1,
-  "createdAt": "2026-12-15T14:49:00.136Z",
-  "coreId": "sha256:4684fa49fd71dcb09ce4f0c305decc224f665f58306f0faf7ce322c2765a9c3c",
+  "createdAt": "2026-12-19T01:38:30.919Z",
+  "coreId": "sha256:07813205d157250496e0bd69426b7a796845243b4b4de00b3beba688007e3bad",
   "repository": {
-    "commit": "5e6f17c7f1334ff74852fa93f97130cbb51646f0",
-    "status": "M cores/dolphin/dolphin-core-upstream.wasm",
+    "commit": "c9f5814ee93d8152c758556a9db5cc50b8030142",
+    "status": "M cores/dolphin/dolphin-core-upstream.js\n M cores/dolphin/dolphin-core-upstream.wasm",
     "cleanTree": true
   },
   "source": {
@@ -13,12 +13,12 @@
     "vendorResultTree": "736ac8a575aa48d30dfba25ac34be95cbe9b4d7e",
     "sourceLockSha256": "b4c966843554fee2100286e11a93c618773caa5daf744364b96503b27cce5f1c",
     "vendorSnapshotSha256": "4af2daef332bb70e88a3f2d961e450da057016084df3e8e1b24b73a159d582c1",
-    "localInputsSha256": "1b018c2900a2a224a1fab31c55e31fbc26cf023c53336d0001978e70c8cdf17c",
+    "localInputsSha256": "9ceeabc77d24030e4131e7ed246242d5c447490e23b90a12ff6f46dd89b0247d",
     "localInputs": [
       {
         "path": "core/upstream/dolphin_web_core.cpp",
-        "size": 46573,
-        "sha256": "e53b95674b054b1d93d106f5039f72c0ee25f14d71cad77bb4d27e2a71d18f68",
+        "size": 46971,
+        "sha256": "6f3cb032272e20df47c5f425b83a7ae2fad7097e84339a2808b1447a65301fde",
         "hashMode": "lf-normalized"
       },
       {
@@ -292,7 +292,7 @@
     "wasm": {
       "path": "G:\\wasm-dolphin\\cores\\dolphin\\dolphin-core-upstream.wasm",
       "size": 15222548,
-      "sha256": "4684fa49fd71dcb09ce4f0c305decc224f665f58306f0faf7ce322c2765a9c3c",
+      "sha256": "07813205d157250496e0bd69426b7a796845243b4b4de00b3beba688007e3bad",
       "hashMode": "raw"
     },
     "wasmSections": [
@@ -344,7 +344,7 @@
       {
         "id": 10,
         "size": 10522160,
-        "sha256": "31f263f44d1b5a68fff0bb0da3360ceeafbb124dd38907307c2da7502eec493f"
+        "sha256": "d5c3e53c8a74f959b06a8c34bcbd12cf34b5422718c2b4e541d07a27a9b02267"
       },
       {
         "id": 11,
