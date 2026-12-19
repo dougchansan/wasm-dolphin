@@ -5457,7 +5457,11 @@ const DOLPHIN_JIT_CACHE_MAX = 49152; // hard cap on in-memory entries
 // probe doesn't capture real-Chrome main-thread contention from compositor,
 // extensions, GC. ALWAYS validate in real browser before shipping changes
 // to PTHREAD_POOL_SIZE.
-const DOLPHIN_JIT_IDB_BOOT_LOAD_MAX = 8192;
+// Raised to 32768 (2026-12-19): the Mario Kart Wii race compiles ~15k blocks,
+// so a warm session loading only 8192 still recompiled half of them and ran
+// at 30-50 fps for its first ~15 s. With the whole set loaded a warm session
+// starts at 60. PTHREAD_POOL_SIZE is unchanged.
+const DOLPHIN_JIT_IDB_BOOT_LOAD_MAX = 32768;
 const DOLPHIN_JIT_FINGERPRINT_KEY = "buildFingerprint";
 const DOLPHIN_JIT_ENTRY_KEY_SCHEMA_KEY = "entryKeySchema";
 let dolphinJitIdb = null;

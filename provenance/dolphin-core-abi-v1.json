@@ -134,8 +134,8 @@
     {
       "path": "src/upstream-discio-worker.js",
       "hashMode": "lf-normalized",
-      "size": 619714,
-      "sha256": "3213ea19ef2d5e9d8349aba519e2263809d053086736005415ae5ea698161e14"
+      "size": 619998,
+      "sha256": "b02c9fe30c5d88694098fe02b6c0594e9c6fb8ade2e1ed0d30804ea8f2af8164"
     },
     {
       "path": "src/wgpu-renderer-worker-probe.js",
