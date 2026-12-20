@@ -1,19 +1,19 @@
 {
   "schemaVersion": 1,
   "abiVersion": 1,
-  "coreId": "sha256:25cec3aa55675293645b02eb2dd6a1d064ec36964f5ea72828a4d61c3044bf3f",
+  "coreId": "sha256:8e675d9fcbf823a094b1bc6690afa0936fa5043c7547f0b03d9bd22c746dec6f",
   "upstreamCommit": "e22551eae1c84a7e4d0b6a5c519ef4ed4ef69df1",
   "artifacts": [
     {
       "path": "cores/dolphin/dolphin-core-upstream.js",
       "hashMode": "lf-normalized",
-      "size": 267090,
-      "sha256": "421051e5e433dba6523f11e235666b40655fc84a67fb83ab92106bfb95b672a8"
+      "size": 267152,
+      "sha256": "a0209c908bec6ef37c02e3932963df44339c71eb1e28417e3e1145bbbee6cdcb"
     },
     {
       "path": "cores/dolphin/dolphin-core-upstream.wasm",
-      "size": 15223085,
-      "sha256": "25cec3aa55675293645b02eb2dd6a1d064ec36964f5ea72828a4d61c3044bf3f"
+      "size": 15224209,
+      "sha256": "8e675d9fcbf823a094b1bc6690afa0936fa5043c7547f0b03d9bd22c746dec6f"
     }
   ],
   "contractSources": [
@@ -165,7 +165,7 @@
       "path": "src/upstream-worker-protocol.js",
       "hashMode": "lf-normalized",
       "size": 5096,
-      "sha256": "982687dee9df214290544008f067de17c811a63039eefa7a2a613b486e4ec683"
+      "sha256": "7c85b09af71d47a50037f8040668dc0c669195185e1751055699c3d900035d8b"
     },
     {
       "path": "src/wgpu-pass-state-cache.js",
