@@ -25,7 +25,7 @@
       "commit": "01e0577914a75a2569c846778c2f93aa8e6feddd"
     }
   },
-  "patchSeriesSha256": "004916140482b58041faace652d2788b0e6e18dffb5be9a8ce53cd40e88adc81",
+  "patchSeriesSha256": "300badf0d4db686f2fa79e5a2be7d712875e6574586fe6add1f73ea36bfd110b",
   "patches": [
     {
       "order": 1,
@@ -685,6 +685,14 @@
     },
     {
       "order": 83,
+      "cwd": ".",
+      "hashMode": "lf-normalized",
+      "path": "patches/dolphin-wasm/snapshot/0086-jit-early-pooling-of-cached-blocks.patch",
+      "size": 7271,
+      "sha256": "1b96a014827d8ed48423d3c56cd8b0afd07ce18b8c7682ebcfb0e96ade4ee487"
+    },
+    {
+      "order": 84,
       "cwd": "Externals/SFML/SFML",
       "hashMode": "lf-normalized",
       "path": "patches/dolphin-wasm/submodules/0001-sfml-emscripten-config.patch",
@@ -692,7 +700,7 @@
       "sha256": "f82197a21fe982ad83f6ee7bbf5a03839b1cebd4d64da3eab11263842bf61d89"
     },
     {
-      "order": 84,
+      "order": 85,
       "cwd": "Externals/xxhash/xxHash",
       "hashMode": "lf-normalized",
       "path": "patches/dolphin-wasm/submodules/0002-xxhash-wasm-simd-scalar.patch",
