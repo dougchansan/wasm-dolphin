@@ -1,0 +1,225 @@
+diff --git a/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp b/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp
+index af1291190591180c74056888d0d3d05cf27569b3..e2e189cadd2b420a69f9fe83962e2a8a2f168fff 100644
+--- a/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp
++++ b/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp
+@@ -303,8 +303,9 @@ constexpr u32 DOLPHIN_WEB_DISABLE_WASM_FP_GUARD_ELISION = 1u << 24;
+ constexpr u32 DOLPHIN_WEB_DISABLE_WASM_FP_MEM_SELECT = 1u << 25;
+ // Kill switch for the compact fallback dispatch table, the folded integer
+ // block endings, the float memory bank select, the compact integer CR writes, the
+-// specialized integer D-form accesses, the fused warm-block dispatch and early
+-// pooling of cached blocks (every mask bit is taken, so they share one). The host also reads
++// specialized integer D-form accesses, the fused warm-block dispatch, early
++// pooling of cached blocks and the fused integer dispatch (every mask bit is
++// taken, so they share one). The host also reads
+ // this bit as the legacy ClearRect-off switch, so pass ?wgpuclearrect=1 with it.
+ constexpr u32 DOLPHIN_WEB_DISABLE_COMPACT_DISPATCH = 1u << 25;
+ #if DOLPHIN_WEB_STATIC_EXIT_LINKS
+@@ -316,6 +317,10 @@ constexpr u32 DOLPHIN_WEB_DISABLE_WASM_COMPACT_CR = 1u << 25;
+ constexpr u32 DOLPHIN_WEB_DISABLE_INT_DFORM = 1u << 25;
+ // Keep the terminal and source epoch local for warm fused blocks (bit 25, above).
+ constexpr u32 DOLPHIN_WEB_DISABLE_FUSED_DISPATCH = 1u << 25;
++#if DOLPHIN_WEB_STATIC_EXIT_LINKS && !DOLPHIN_WEB_STATIC_EXIT_LINK_STATS
++// Keep short integer callback streams in the same dispatch loop (bit 25, above).
++constexpr u32 DOLPHIN_WEB_DISABLE_FUSED_INTEGER = 1u << 25;
++#endif
+ // Kill switch for running the compiler's register save/restore helpers and the
+ // byte-copy loop natively instead of as JIT blocks.
+ constexpr u32 DOLPHIN_WEB_DISABLE_LEAF_HELPERS = 1u << 31;
+@@ -8831,6 +8836,8 @@ void CachedInterpreter::ExecuteOneBlock([[maybe_unused]] bool allow_redispatch)
+   const bool fused_dispatch =
+       redispatch_enabled && static_links_enabled &&
+       !DolphinWebHelperDisabled(DOLPHIN_WEB_DISABLE_FUSED_DISPATCH);
++  const bool fused_integer =
++      fused_dispatch && !DolphinWebHelperDisabled(DOLPHIN_WEB_DISABLE_FUSED_INTEGER);
+ #endif
+   StaticExitLinks::Scope static_link_scope(
+       &m_block_cache, &ppc_state, static_links_enabled);
+@@ -8840,31 +8847,93 @@ void CachedInterpreter::ExecuteOneBlock([[maybe_unused]] bool allow_redispatch)
+   {
+ #if DOLPHIN_WEB_STATIC_EXIT_LINKS
+ #if defined(__EMSCRIPTEN__) && !DOLPHIN_WEB_STATIC_EXIT_LINK_STATS
+-    // Stay in the core module between hot, complete Wasm blocks. The caller
+-    // already knows the owner, state and terminal, so no callback needs to
+-    // publish a descriptor through TLS. Cold hits still drive pooled tier-up.
+-    while (fused_dispatch &&
+-           *reinterpret_cast<const AnyCallback*>(normal_entry) == AnyCallbackCast(RunWasmBlock))
+-    {
+-      const auto& operands =
+-          *reinterpret_cast<const WasmBlockOperands*>(normal_entry + sizeof(AnyCallback));
+-      if (operands.hits < WASM_BATCH_HIT_THRESHOLD || !operands.end_block)
++    // Keep the original source key even if a prefix runs here and the rest
++    // of the stream needs the general callback loop.
++    u64 epoch;
++    u32 features;
++    for (;;)
++    {
++      epoch = m_block_cache.StaticLinkEpoch();
++      features = static_cast<u32>(ppc_state.feature_flags);
++      if (!fused_dispatch)
+         break;
+ 
+-      // A helper can invalidate this block. Save accounting before the call
+-      // and don't touch its link cells until the epoch has been checked.
+-      const u64 epoch = m_block_cache.StaticLinkEpoch();
+-      const auto features = ppc_state.feature_flags;
+-      const u32 cycles = operands.downcount;
+-      const u32 loads = operands.num_load_stores;
+-      const u32 fp = operands.num_fp_inst;
+-      ++s_wasm_block_run_count;
+-      s_wasm_batch_slot = operands.batch_slot;
+-      using WasmBlockFunction = int (*)(int);
+-      const int halted =
+-          reinterpret_cast<WasmBlockFunction>(static_cast<std::uintptr_t>(operands.handle))(
+-              static_cast<int>(reinterpret_cast<std::uintptr_t>(&ppc_state)));
+-      if (!halted)
++      auto tag = *reinterpret_cast<const AnyCallback*>(normal_entry);
++      const StaticExitLinks::Descriptor* completed = nullptr;
++      u32 cycles = 0, loads = 0, fp = 0;
++      if (tag == AnyCallbackCast(RunWasmBlock))
++      {
++        const auto& operands =
++            *reinterpret_cast<const WasmBlockOperands*>(normal_entry + sizeof(AnyCallback));
++        if (operands.hits < WASM_BATCH_HIT_THRESHOLD || !operands.end_block)
++          break;
++
++        // A helper can invalidate this block. Capture everything before the call.
++        cycles = operands.downcount;
++        loads = operands.num_load_stores;
++        fp = operands.num_fp_inst;
++        completed = &operands.links;
++        ++s_wasm_block_run_count;
++        s_wasm_batch_slot = operands.batch_slot;
++        using WasmBlockFunction = int (*)(int);
++        const int halted =
++            reinterpret_cast<WasmBlockFunction>(static_cast<std::uintptr_t>(operands.handle))(
++                static_cast<int>(reinterpret_cast<std::uintptr_t>(&ppc_state)));
++        if (halted)
++          completed = nullptr;
++      }
++      else if (fused_integer)
++      {
++        // Consume actual records, including specialized D-forms. Leave any
++        // unrecognized callback (e.g. CheckIdle) at the head of the remainder.
++        while (tag == AnyCallbackCast(FastInteger))
++        {
++          const auto* op = reinterpret_cast<const FastInstructionOperands*>(
++              normal_entry + sizeof(AnyCallback));
++          const s32 distance = FastInteger(ppc_state, *op);
++          if (!distance)
++          {
++            tag = nullptr;  // DSI: redispatch without a terminal or a link.
++            break;
++          }
++          normal_entry += distance;
++          tag = *reinterpret_cast<const AnyCallback*>(normal_entry);
++        }
++
++        const EndBlockOperands<false>* end = nullptr;
++        if (tag == AnyCallbackCast(FastIntSequence))
++        {
++          if (ppc_state.Exceptions & EXCEPTION_DSI) [[unlikely]]
++            break;  // The callback commits just its first operation.
++          const auto& seq = *reinterpret_cast<const IntSequenceOperands*>(
++              normal_entry + sizeof(AnyCallback));
++          ApplyIntSequence(ppc_state, seq);
++          end = &seq.end;
++        }
++        else if (tag == AnyCallbackCast(FastBranch))
++        {
++          const auto* op = reinterpret_cast<const FastInstructionOperands*>(
++              normal_entry + sizeof(AnyCallback));
++          normal_entry += FastBranch(ppc_state, *op);
++          if (*reinterpret_cast<const AnyCallback*>(normal_entry) != AnyCallbackCast(EndBlock<false>))
++            break;
++          end = reinterpret_cast<const EndBlockOperands<false>*>(normal_entry + sizeof(AnyCallback));
++        }
++        else if (tag)
++          break;
++
++        if (end)
++        {
++          completed = &end->links;
++          cycles = end->downcount;
++          loads = end->num_load_stores;
++          fp = end->num_fp_inst;
++        }
++      }
++      else
++        break;
++
++      if (completed)
+       {
+         ppc_state.pc = ppc_state.npc;
+         ppc_state.downcount -= cycles;
+@@ -8874,10 +8943,10 @@ void CachedInterpreter::ExecuteOneBlock([[maybe_unused]] bool allow_redispatch)
+         return;
+ 
+       const u8* next = nullptr;
+-      if (!halted && epoch != 0 && epoch == m_block_cache.StaticLinkEpoch() &&
+-          features == ppc_state.feature_flags)
++      if (completed && epoch != 0 && epoch == m_block_cache.StaticLinkEpoch() &&
++          features == static_cast<u32>(ppc_state.feature_flags))
+       {
+-        const auto& links = operands.links;
++        const auto& links = *completed;
+         if (links.count && links.cells[0].pc == ppc_state.pc)
+           next = links.cells[0].entry;
+         else if (links.count > 1 && links.cells[1].pc == ppc_state.pc)
+@@ -8896,10 +8965,12 @@ void CachedInterpreter::ExecuteOneBlock([[maybe_unused]] bool allow_redispatch)
+       DOLPHIN_WEB_HOT_COUNT(++s_wasm_redispatch_iter_count);
+       normal_entry = next;
+     }
+-#endif
++    static_link_scope.BeginBlock(epoch, features);
++#else
+     static_link_scope.BeginBlock(m_block_cache.StaticLinkEpoch(),
+                                 static_cast<u32>(ppc_state.feature_flags));
+ #endif
++#endif
+ #line 7827
+   while (true)
+   {
+@@ -10805,14 +10876,21 @@ bool CachedInterpreter::TryWriteIntSequence(u32 branch_index)
+   return true;
+ }
+ 
+-__attribute__((noinline)) s32 CachedInterpreter::FastIntSequence(PowerPC::PowerPCState& ppc_state,
+-                                                                 const IntSequenceOperands& seq)
++s32 CachedInterpreter::FastIntSequence(PowerPC::PowerPCState& ppc_state,
++                                       const IntSequenceOperands& seq)
+ {
+   // FastInteger commits its operation before testing DSI. None of the folded
+   // operations can raise one, but a pending DSI must exit after the first.
+   if (ppc_state.Exceptions & EXCEPTION_DSI) [[unlikely]]
+     return FastInteger(ppc_state, seq.first);
+ 
++  ApplyIntSequence(ppc_state, seq);
++  return EndBlock<false>(ppc_state, seq.end);
++}
++
++__attribute__((noinline)) void CachedInterpreter::ApplyIntSequence(
++    PowerPC::PowerPCState& ppc_state, const IntSequenceOperands& seq)
++{
+   constexpr u8 no_reg = IntSequenceOperands::NO_REG;
+   auto& gpr = ppc_state.gpr;
+   const auto& prefix = seq.prefix;
+@@ -10840,7 +10918,6 @@ __attribute__((noinline)) s32 CachedInterpreter::FastIntSequence(PowerPC::PowerP
+   }
+   DOLPHIN_WEB_HOT_COUNT(++s_fast_branch_ops);
+   ppc_state.npc = next;
+-  return EndBlock<false>(ppc_state, seq.end);
+ }
+ #endif
+ 
+diff --git a/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.h b/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.h
+index a6a48e2ba6a4a0b9075043f51cfa66295aa76051..8384a9838e4c07106851e07f4ce4803c440f983e 100644
+--- a/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.h
++++ b/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.h
+@@ -91,6 +91,7 @@ private:
+ #if DOLPHIN_WEB_STATIC_EXIT_LINKS
+   struct IntSequenceOperands;
+   bool TryWriteIntSequence(u32 branch_index);
++  static void ApplyIntSequence(PowerPC::PowerPCState& ppc_state, const IntSequenceOperands& seq);
+   static s32 FastIntSequence(PowerPC::PowerPCState& ppc_state, const IntSequenceOperands& operands);
+   static s32 FastIntSequence(std::ostream& stream, const IntSequenceOperands& operands);
+ #endif

@@ -30,9 +30,15 @@ source = source.replace('  bool debug = false,', '''  PowerPC::PowerPCState m_pp
   bool native_direct_wasm = false;
   void Jit(u32 pc) { require(L::active_context == expected_context_at_jit, "source context must close before miss compilation"); ++jit_calls; jit_pc = pc; }
   void ExecuteOneBlock(bool allow_redispatch = true); void SingleStep();
+  struct IntSequenceOperands;
+  static s32 FastInteger(PowerPC::PowerPCState&, const FastInstructionOperands&);
+  static s32 FastIntSequence(PowerPC::PowerPCState&, const IntSequenceOperands&);
+  static void ApplyIntSequence(PowerPC::PowerPCState&, const IntSequenceOperands&);
   bool debug = false,''', 1)
 source = source.replace('void UpdatePerformanceMonitorIfNeeded(', 'std::function<void()> perf_callback;\nvoid UpdatePerformanceMonitorIfNeeded(', 1)
 source = source.replace('std::to_string(fp)); }', 'std::to_string(fp)); if (perf_callback) perf_callback(); }', 1)
+sequence = utilities['structure'](utilities['header'], 'struct CachedInterpreter::IntSequenceOperands\n')
+source += '\n' + sequence + '\n'
 execute = function(candidate, 'void CachedInterpreter::ExecuteOneBlock(')
 # Reuse the RunWasmBlock ABI adapter for the hot call outside the callback loop.
 execute = utilities['utilities']['abi_adapt'](execute)
@@ -54,6 +60,8 @@ kernel = '''  while (true)
 execute = execute[:begin] + kernel + execute[end:]
 step = function(candidate, 'void CachedInterpreter::SingleStep()')
 extra = (OWN / 'gate.template.cpp').read_text(encoding='utf8')
+extra = extra.replace('/* INTEGER */', function(candidate, 's32 CachedInterpreter::FastIntSequence(') +
+                      '\n' + function(candidate, 'void CachedInterpreter::ApplyIntSequence('))
 extra = extra.replace('/* EXECUTION */', execute + '\n' + step)
 cpp = OWN / 'gates.cpp'; cpp.write_text(source + '\n' + extra, encoding='utf8')
 inputs = {str(path): hashlib.sha256(path.read_bytes()).hexdigest() for path in [SOURCE / 'CachedInterpreter.cpp', SOURCE / 'CachedInterpreterLink.h']}
@@ -68,6 +76,7 @@ report = {'inputs': inputs, 'exitCode': run.returncode,
           'results': json.loads(run.stdout) if run.stdout.startswith('{') else run.stdout,
           'scope': 'Actual candidate ExecuteOneBlock outer loop/context/redispatch and SingleStep. Source-backed callbacks, emitted records and base linker/lookup are used.',
           'adapters': ['Inner optimized callback-dispatch chain reduced to generic callback plus selectable typed direct-WASM call; both execute actual callback methods.',
+                       'FastInteger records one prefix effect and permits invalidation. Folded integer and branch bodies are extracted from the core.',
                        'Dispatch records lookup calls and returns actual GetBlockFromStartAddress matches; compiler miss is a recording stub that asserts source scope already closed.',
                        'Native CPU/timing/profiler adapters record gate calls; protected native state pages verify short-circuit avoidance.']}
 report['inputsUnchanged'] = all(hashlib.sha256(Path(path).read_bytes()).hexdigest() == sha for path, sha in inputs.items())

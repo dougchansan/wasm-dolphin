@@ -7,8 +7,12 @@ constexpr u32 DOLPHIN_WEB_DISABLE_BLOCK_REDISPATCH = 1, PPC_PROFILE_SAMPLE_MASK 
 // The compact dispatch table is stubbed out below, so only the redispatch policy is counted.
 constexpr u32 DOLPHIN_WEB_DISABLE_COMPACT_DISPATCH = 2;
 constexpr u32 DOLPHIN_WEB_DISABLE_FUSED_DISPATCH = 1u << 25;
+// Give the new gate its own value here so both arms retain warm Wasm dispatch.
+constexpr u32 DOLPHIN_WEB_DISABLE_FUSED_INTEGER = 4;
+bool integer_disabled = false;
 bool fused_disabled = false;
 bool DolphinWebHelperDisabled(u32 bit) {
+  if (bit == DOLPHIN_WEB_DISABLE_FUSED_INTEGER) return integer_disabled;
   if (bit == DOLPHIN_WEB_DISABLE_FUSED_DISPATCH) return fused_disabled;
   if (bit != DOLPHIN_WEB_DISABLE_BLOCK_REDISPATCH) return false;
   ++helper_checks; return helper_disabled;
@@ -17,6 +21,17 @@ void ApplyRequestedWasmPolicy(CachedInterpreter&) {}
 const L::Context* expected_context_at_profile = nullptr;
 void RecordPpcBlockProfile(u32, u32) { require(L::active_context == expected_context_at_profile, "source context must close before profiler hook"); ++profile_records; }
 u32 ElapsedMicros(std::chrono::steady_clock::time_point, std::chrono::steady_clock::time_point) { return 1; }
+constexpr u32 EXCEPTION_DSI = 16;
+// The fixture has no MMU. Stand in for an integer operation that can stop or
+// invalidate the source, and use the actual sequence and branch callbacks.
+std::function<void()> integer_hook;
+s32 CachedInterpreter::FastInteger(PowerPC::PowerPCState& state, const FastInstructionOperands& op)
+{
+  ++state.gpr[3];
+  if (integer_hook) integer_hook();
+  return state.Exceptions & EXCEPTION_DSI ? 0 : sizeof(AnyCallback) + sizeof(op);
+}
+/* INTEGER */
 #define __EMSCRIPTEN__ 1
 /* EXECUTION */
 #undef __EMSCRIPTEN__
@@ -156,6 +171,51 @@ int main()
       require(f.emitter.m_ppc_state.pc == 0x2000 && f.emitter.m_ppc_state.downcount == -7, "both original accounting callbacks executed");
       require(f.emitter.jit_calls == 0 && L::active_context == nullptr, "normal completion closes context");
       if (!resolve) reference = f.emitter.m_ppc_state; else require(reference == f.emitter.m_ppc_state, "linked and fallback PPC state differ");
+    }
+    for (bool disabled : {false, true}) for (bool invalidate : {false, true})
+    for (unsigned tail = 0; tail < 4; ++tail) {
+      GateFixture f(false);
+      auto& cpu = f.emitter;
+      auto& state = cpu.m_ppc_state;
+      PowerPC::PowerPCManager manager{&state};
+      auto& block = *f.source;
+      block.linkData.clear();
+      cpu.js.curBlock = &block;
+      cpu.SetCodePtr(block.normalEntry, f.storage.data() + 256);
+      CachedInterpreter::FastInstructionOperands first{manager, 0x1000, UGeckoInstruction(0)};
+      cpu.Write(CachedInterpreter::FastInteger, first);
+      if (tail == 0) {
+        CachedInterpreter::IntSequenceOperands seq{first, 0x100c, {}};
+        seq.src = 3; seq.dst = 4; seq.immediate = 9;
+        seq.end = {7, 3, 2, L::Fallthrough(0x2000)};
+        auto* op = reinterpret_cast<CachedInterpreter::IntSequenceOperands*>(
+            cpu.GetWritableCodePtr() + sizeof(CachedInterpreter::AnyCallback));
+        cpu.Write(CachedInterpreter::FastIntSequence, seq);
+        cpu.RegisterStaticExitLinks(&op->end.links);
+      } else {
+        cpu.Write(CachedInterpreter::FastBranch, CachedInterpreter::FastInstructionOperands{
+            manager, 0x1004, UGeckoInstruction(0x48000ffc)});
+        if (tail == 2) {
+          state.msr.FP = false;
+          cpu.Write(CachedInterpreter::CheckFPU, CachedInterpreter::CheckHaltOperands{manager, 0x1004, 7});
+        }
+        cpu.WriteEndBlock(L::Fallthrough(0x2000));
+      }
+      block.near_end = cpu.GetWritableCodePtr();
+      f.cache.FinalizeLinkRegistration(block);
+      integer_disabled = disabled;
+      integer_hook = [&] {
+        require(L::active_context && (L::active_context->epoch != 0) == disabled, "dispatch arm");
+        if (invalidate) f.cache.AdvanceStaticLinkEpoch();
+        if (tail == 3) { state.Exceptions |= EXCEPTION_DSI; state.pc = state.npc = 0x2000; }
+      };
+      cpu.ExecuteOneBlock();
+      integer_hook = {}; integer_disabled = false;
+      require(state.gpr[3] == 1 && state.gpr[4] == (tail == 0 ? 10u : 0u), "integer prefix once");
+      require(state.pc == 0x2000 && state.downcount == (tail == 3 ? 0 : -7) &&
+              state.effects.size() == (tail >= 2 ? 1u : 2u),
+              "integer terminal accounting");
+      require(f.cache.dispatch_calls == (invalidate || tail >= 2 ? 2u : 1u), "original epoch across prefix");
     }
   });
   group("actual SingleStep preserves timing advance and never redispatches", [] {
