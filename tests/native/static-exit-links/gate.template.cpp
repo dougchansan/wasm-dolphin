@@ -6,7 +6,10 @@ u32 helper_checks = 0, s_ppc_profile_total_blocks = 0, profile_records = 0;
 constexpr u32 DOLPHIN_WEB_DISABLE_BLOCK_REDISPATCH = 1, PPC_PROFILE_SAMPLE_MASK = 1023;
 // The compact dispatch table is stubbed out below, so only the redispatch policy is counted.
 constexpr u32 DOLPHIN_WEB_DISABLE_COMPACT_DISPATCH = 2;
+constexpr u32 DOLPHIN_WEB_DISABLE_FUSED_DISPATCH = 1u << 25;
+bool fused_disabled = false;
 bool DolphinWebHelperDisabled(u32 bit) {
+  if (bit == DOLPHIN_WEB_DISABLE_FUSED_DISPATCH) return fused_disabled;
   if (bit != DOLPHIN_WEB_DISABLE_BLOCK_REDISPATCH) return false;
   ++helper_checks; return helper_disabled;
 }
@@ -225,6 +228,38 @@ int main()
     require(L::active_context == nullptr, "FPU early path closes context");
   });
   group("generic and direct-WASM callback dispatch both publish only normal terminal completion", [] {
+    enum class Exit { Normal, Halt, Invalidate, Features, Stop };
+    for (bool disabled : {false, true}) for (Exit exit : {Exit::Normal, Exit::Halt, Exit::Invalidate,
+                                                         Exit::Features, Exit::Stop}) {
+      GateFixture f(true, true);
+      fused_disabled = disabled;
+      auto* op = reinterpret_cast<CachedInterpreter::WasmBlockOperands*>(
+          f.source->normalEntry + sizeof(CachedInterpreter::AnyCallback));
+      op->hits = WASM_BATCH_HIT_THRESHOLD;
+      op->batch_slot = 9;
+      const u32 runs = s_wasm_block_run_count;
+      wasm_call = [&](s32 handle, PowerPC::PowerPCState& state) {
+        require(handle == 1 && s_wasm_batch_slot == 9, "warm block uses its selected slot");
+        require(L::active_context && (L::active_context->epoch != 0) == disabled,
+                "only the original path begins a TLS block on first entry");
+        if (exit == Exit::Invalidate) f.cache.AdvanceStaticLinkEpoch();
+        if (exit == Exit::Features) state.feature_flags = 3;
+        if (exit == Exit::Stop) f.emitter.m_system.cpu.state = CPU::State::PowerDown;
+        state.pc = state.npc = 0x2000;
+        return exit == Exit::Halt ? 1 : 0;
+      };
+      f.emitter.ExecuteOneBlock();
+      fused_disabled = false;
+      require(s_wasm_block_run_count == runs + 1 && op->hits == WASM_BATCH_HIT_THRESHOLD,
+              "one warm invocation without another tier-up");
+      const bool stop = exit == Exit::Stop || exit == Exit::Features;
+      require(f.cache.dispatch_calls == (exit == Exit::Normal || exit == Exit::Stop ? 1u : 2u),
+              "warm link gates");
+      require(f.emitter.jit_calls == (exit == Exit::Features ? 1u : 0u), "warm feature miss");
+      require(f.emitter.m_ppc_state.downcount == (stop ? 93 : exit == Exit::Halt ? 0 : -7),
+              "warm accounting");
+      require(L::active_context == nullptr, "warm loop restores TLS");
+    }
     for (bool direct : {false, true}) for (bool halted : {false, true}) {
       GateFixture f(true, true); f.emitter.native_direct_wasm = direct;
       wasm_call = [halted](s32, PowerPC::PowerPCState& state) { state.pc = state.npc = 0x2000; return halted ? 1 : 0; };

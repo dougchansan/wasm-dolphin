@@ -34,6 +34,8 @@ source = source.replace('  bool debug = false,', '''  PowerPC::PowerPCState m_pp
 source = source.replace('void UpdatePerformanceMonitorIfNeeded(', 'std::function<void()> perf_callback;\nvoid UpdatePerformanceMonitorIfNeeded(', 1)
 source = source.replace('std::to_string(fp)); }', 'std::to_string(fp)); if (perf_callback) perf_callback(); }', 1)
 execute = function(candidate, 'void CachedInterpreter::ExecuteOneBlock(')
+# Reuse the RunWasmBlock ABI adapter for the hot call outside the callback loop.
+execute = utilities['utilities']['abi_adapt'](execute)
 begin = execute.index('  while (true)\n  {')
 end = execute.index('\n#ifdef __EMSCRIPTEN__\n    if (redispatch_enabled', begin)
 kernel = '''  while (true)

@@ -1,0 +1,102 @@
+diff --git a/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp b/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp
+index d87b184f6191f3fdf5eb165c7aa7008bb8f532f8..6dbb045a69c8a247ff0acc0c643aa0b8cb50c5ea 100644
+--- a/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp
++++ b/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp
+@@ -298,8 +298,9 @@ constexpr u32 DOLPHIN_WEB_DISABLE_WASM_FP_GUARD_ELISION = 1u << 24;
+ // One combined guard and a MEM1-first bank select for float memory (bit 25, below).
+ constexpr u32 DOLPHIN_WEB_DISABLE_WASM_FP_MEM_SELECT = 1u << 25;
+ // Kill switch for the compact fallback dispatch table, the folded integer
+-// block endings, the float memory bank select, the compact integer CR writes and
+-// the specialized integer D-form accesses (every mask bit is taken, so they share one). The host also reads
++// block endings, the float memory bank select, the compact integer CR writes, the
++// specialized integer D-form accesses and the fused warm-block dispatch (every mask
++// bit is taken, so they share one). The host also reads
+ // this bit as the legacy ClearRect-off switch, so pass ?wgpuclearrect=1 with it.
+ constexpr u32 DOLPHIN_WEB_DISABLE_COMPACT_DISPATCH = 1u << 25;
+ #if DOLPHIN_WEB_STATIC_EXIT_LINKS
+@@ -309,6 +310,8 @@ constexpr u32 DOLPHIN_WEB_DISABLE_INT_SEQUENCES = 1u << 25;
+ constexpr u32 DOLPHIN_WEB_DISABLE_WASM_COMPACT_CR = 1u << 25;
+ // Specialized FastInteger D-form loads and stores, chosen when writing the block (bit 25, above).
+ constexpr u32 DOLPHIN_WEB_DISABLE_INT_DFORM = 1u << 25;
++// Keep the terminal and source epoch local for warm fused blocks (bit 25, above).
++constexpr u32 DOLPHIN_WEB_DISABLE_FUSED_DISPATCH = 1u << 25;
+ // Kill switch for running the compiler's register save/restore helpers and the
+ // byte-copy loop natively instead of as JIT blocks.
+ constexpr u32 DOLPHIN_WEB_DISABLE_LEAF_HELPERS = 1u << 31;
+@@ -8820,6 +8823,11 @@ void CachedInterpreter::ExecuteOneBlock([[maybe_unused]] bool allow_redispatch)
+ #endif
+ #if DOLPHIN_WEB_STATIC_EXIT_LINKS
+   const bool static_links_enabled = StaticExitLinksEnabled();
++#if defined(__EMSCRIPTEN__) && !DOLPHIN_WEB_STATIC_EXIT_LINK_STATS
++  const bool fused_dispatch =
++      redispatch_enabled && static_links_enabled &&
++      !DolphinWebHelperDisabled(DOLPHIN_WEB_DISABLE_FUSED_DISPATCH);
++#endif
+   StaticExitLinks::Scope static_link_scope(
+       &m_block_cache, &ppc_state, static_links_enabled);
+ #endif
+@@ -8827,6 +8835,64 @@ void CachedInterpreter::ExecuteOneBlock([[maybe_unused]] bool allow_redispatch)
+   for (;;)
+   {
+ #if DOLPHIN_WEB_STATIC_EXIT_LINKS
++#if defined(__EMSCRIPTEN__) && !DOLPHIN_WEB_STATIC_EXIT_LINK_STATS
++    // Stay in the core module between hot, complete Wasm blocks. The caller
++    // already knows the owner, state and terminal, so no callback needs to
++    // publish a descriptor through TLS. Cold hits still drive pooled tier-up.
++    while (fused_dispatch &&
++           *reinterpret_cast<const AnyCallback*>(normal_entry) == AnyCallbackCast(RunWasmBlock))
++    {
++      const auto& operands =
++          *reinterpret_cast<const WasmBlockOperands*>(normal_entry + sizeof(AnyCallback));
++      if (operands.hits < WASM_BATCH_HIT_THRESHOLD || !operands.end_block)
++        break;
++
++      // A helper can invalidate this block. Save accounting before the call
++      // and don't touch its link cells until the epoch has been checked.
++      const u64 epoch = m_block_cache.StaticLinkEpoch();
++      const auto features = ppc_state.feature_flags;
++      const u32 cycles = operands.downcount;
++      const u32 loads = operands.num_load_stores;
++      const u32 fp = operands.num_fp_inst;
++      ++s_wasm_block_run_count;
++      s_wasm_batch_slot = operands.batch_slot;
++      using WasmBlockFunction = int (*)(int);
++      const int halted =
++          reinterpret_cast<WasmBlockFunction>(static_cast<std::uintptr_t>(operands.handle))(
++              static_cast<int>(reinterpret_cast<std::uintptr_t>(&ppc_state)));
++      if (!halted)
++      {
++        ppc_state.pc = ppc_state.npc;
++        ppc_state.downcount -= cycles;
++        UpdatePerformanceMonitorIfNeeded(cycles, loads, fp, ppc_state);
++      }
++      if (ppc_state.downcount <= 0 || *redispatch_state_ptr != CPU::State::Running)
++        return;
++
++      const u8* next = nullptr;
++      if (!halted && epoch != 0 && epoch == m_block_cache.StaticLinkEpoch() &&
++          features == ppc_state.feature_flags)
++      {
++        const auto& links = operands.links;
++        if (links.count && links.cells[0].pc == ppc_state.pc)
++          next = links.cells[0].entry;
++        else if (links.count > 1 && links.cells[1].pc == ppc_state.pc)
++          next = links.cells[1].entry;
++      }
++      if (!next && compact_dispatch)
++        next = m_block_cache.LookupCompactEntry(ppc_state.pc, ppc_state.feature_flags);
++      if (!next)
++        next = m_block_cache.Dispatch();
++      if (!next)
++      {
++        static_link_scope.Close();
++        Jit(ppc_state.pc);
++        return;
++      }
++      DOLPHIN_WEB_HOT_COUNT(++s_wasm_redispatch_iter_count);
++      normal_entry = next;
++    }
++#endif
+     static_link_scope.BeginBlock(m_block_cache.StaticLinkEpoch(),
+                                 static_cast<u32>(ppc_state.feature_flags));
+ #endif
