@@ -379,6 +379,7 @@ same build with its disable bit on vs off:
 | 0085 | Warm compiled blocks dispatched in a fused loop with local link checks | (shares bit 25; measured with a temporary switch) | +3.4% frames, -8.4% emulation CPU per frame (median) | 13 of 14 |
 | 0086 | Cached blocks join pooled batches after 16 runs instead of 200 | (shares bit 25; measured with a temporary switch) | first ~5 s after a warm load: 58-72 fps instead of 46-50 | 5 of 5 |
 | 0087 | Integer callback blocks use the fused dispatch loop | (shares bit 25; measured with a temporary switch) | -2.9% emulation CPU per frame (median) | 8 of 8 |
+| 0088 | Pooled batches take the member slot as their argument and a constant state base | (shares bit 25; measured with a temporary switch) | -4.2% emulation CPU per frame on the smaller-cache CCD (median) | 6 of 6 |
 | 0080 + 0081 | `DISABLE=0x02000000` with `wgpuclearrect=1` vs default | — | +9.2% | 12 of 12 |
 | 0076 + 0077 | `DISABLE=0x10040000` vs default | — | +8.7% | 8 of 10 |
 
