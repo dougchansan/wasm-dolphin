@@ -41,7 +41,14 @@ u64 ReadRamU64BE(const u8* ram, u32 offset) { return (u64(ReadRamU32BE(ram, offs
 void WriteRamU32BE(u8* ram, u32 offset, u32 value) { for (u32 i = 0; i < 4; ++i) ram[offset + i] = value >> ((3 - i) * 8); }
 double LoadFastSingleFromRam(const u8* ram, u32 offset) { return std::bit_cast<float>(ReadRamU32BE(ram, offset)); }
 void StoreFastSingleToRam(u8* ram, u32 offset, double value) { WriteRamU32BE(ram, offset, std::bit_cast<u32>(float(value))); }
-void SetFastCompareField(PowerPC::PowerPCState& state, unsigned field, s32 a, s32 b) { state.cr.bits[field * 4] = a < b; state.cr.bits[field * 4 + 1] = a > b; state.cr.bits[field * 4 + 2] = a == b; }
+template <typename T>
+u32 SetFastCompareField(PowerPC::PowerPCState& state, unsigned field, T a, T b)
+{
+  state.cr.bits[field * 4] = a < b;
+  state.cr.bits[field * 4 + 1] = a > b;
+  state.cr.bits[field * 4 + 2] = a == b;
+  return a < b ? 8 : a > b ? 4 : 2;
+}
 double FastSingleMAdd(PowerPC::PowerPCState&, double a, double b, double c) { return float(a * b + c); }
 double FastSingleNMSub(PowerPC::PowerPCState&, double a, double b, double c) { return float(-(a * b - c)); }
 double FastSingleAdd(PowerPC::PowerPCState&, double a, double b) { return float(a + b); }

@@ -1,19 +1,19 @@
 {
   "schemaVersion": 1,
   "abiVersion": 1,
-  "coreId": "sha256:4684fa49fd71dcb09ce4f0c305decc224f665f58306f0faf7ce322c2765a9c3c",
+  "coreId": "sha256:2ec58f42541c9919bc5b5f25ef5a5c1fabe4f8aa4ae77aea757986101f186370",
   "upstreamCommit": "e22551eae1c84a7e4d0b6a5c519ef4ed4ef69df1",
   "artifacts": [
     {
       "path": "cores/dolphin/dolphin-core-upstream.js",
       "hashMode": "lf-normalized",
-      "size": 267090,
-      "sha256": "421051e5e433dba6523f11e235666b40655fc84a67fb83ab92106bfb95b672a8"
+      "size": 267152,
+      "sha256": "a0209c908bec6ef37c02e3932963df44339c71eb1e28417e3e1145bbbee6cdcb"
     },
     {
       "path": "cores/dolphin/dolphin-core-upstream.wasm",
-      "size": 15222548,
-      "sha256": "4684fa49fd71dcb09ce4f0c305decc224f665f58306f0faf7ce322c2765a9c3c"
+      "size": 15224503,
+      "sha256": "2ec58f42541c9919bc5b5f25ef5a5c1fabe4f8aa4ae77aea757986101f186370"
     }
   ],
   "contractSources": [
@@ -38,8 +38,8 @@
     {
       "path": "core/upstream/dolphin_web_core.cpp",
       "hashMode": "lf-normalized",
-      "size": 45187,
-      "sha256": "e53b95674b054b1d93d106f5039f72c0ee25f14d71cad77bb4d27e2a71d18f68"
+      "size": 45580,
+      "sha256": "6f3cb032272e20df47c5f425b83a7ae2fad7097e84339a2808b1447a65301fde"
     },
     {
       "path": "src/app.js",
@@ -134,8 +134,8 @@
     {
       "path": "src/upstream-discio-worker.js",
       "hashMode": "lf-normalized",
-      "size": 619714,
-      "sha256": "3213ea19ef2d5e9d8349aba519e2263809d053086736005415ae5ea698161e14"
+      "size": 619998,
+      "sha256": "b02c9fe30c5d88694098fe02b6c0594e9c6fb8ade2e1ed0d30804ea8f2af8164"
     },
     {
       "path": "src/wgpu-renderer-worker-probe.js",
@@ -165,7 +165,7 @@
       "path": "src/upstream-worker-protocol.js",
       "hashMode": "lf-normalized",
       "size": 5096,
-      "sha256": "32cddca5ead598ba683b1d90a8be7d48543a2ac5a12a8e0cb1e75f8de901104f"
+      "sha256": "29d32800b7aace955486bea5fb4d165b2dbed9068e9566b640d3353ee4dbfd56"
     },
     {
       "path": "src/wgpu-pass-state-cache.js",

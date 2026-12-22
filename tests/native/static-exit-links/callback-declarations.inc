@@ -6,5 +6,6 @@
   static s32 RunWasmBlock(std::ostream&, const WasmBlockOperands&);
   struct CodeOp { UGeckoInstruction inst; u32 address; bool skip = false, canEndBlock = true; };
   void EmitWasmForTest(bool did_merge, bool compiled_entire_block, bool compiled_block_ends_with_branch,
-                      bool write_npc, u32 block_next_pc, const std::vector<CodeOp>& ops);
+                      bool write_npc, u32 block_next_pc, const std::vector<CodeOp>& ops,
+                      bool cached_body = false);
 

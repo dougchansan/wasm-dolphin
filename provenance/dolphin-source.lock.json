@@ -25,7 +25,7 @@
       "commit": "01e0577914a75a2569c846778c2f93aa8e6feddd"
     }
   },
-  "patchSeriesSha256": "a71f241906bd80887a5e840adb67b232a9408f8104c8af910e8a0d129287dc7a",
+  "patchSeriesSha256": "6a5d85acaddeb242bd4cb10cd44ee4ac0ee76759f21f1cf4528733fa79a9d7d1",
   "patches": [
     {
       "order": 1,
@@ -677,6 +677,38 @@
     },
     {
       "order": 82,
+      "cwd": ".",
+      "hashMode": "lf-normalized",
+      "path": "patches/dolphin-wasm/snapshot/0085-jit-fused-warm-block-dispatch.patch",
+      "size": 5330,
+      "sha256": "ec861e42b1ce54762be5f22105cbbbb22af28aeec47ebb5db682eeed9b749a2a"
+    },
+    {
+      "order": 83,
+      "cwd": ".",
+      "hashMode": "lf-normalized",
+      "path": "patches/dolphin-wasm/snapshot/0086-jit-early-pooling-of-cached-blocks.patch",
+      "size": 7271,
+      "sha256": "1b96a014827d8ed48423d3c56cd8b0afd07ce18b8c7682ebcfb0e96ade4ee487"
+    },
+    {
+      "order": 84,
+      "cwd": ".",
+      "hashMode": "lf-normalized",
+      "path": "patches/dolphin-wasm/snapshot/0087-jit-fused-integer-dispatch.patch",
+      "size": 10778,
+      "sha256": "2af06877fbd70d48d580fe30ea7ad46932fe3e42331d098706bab9c26afd5066"
+    },
+    {
+      "order": 85,
+      "cwd": ".",
+      "hashMode": "lf-normalized",
+      "path": "patches/dolphin-wasm/snapshot/0088-jit-batch-slot-argument.patch",
+      "size": 7764,
+      "sha256": "cfb30b4840b259270dde90c76fed9132b2f7ead8fb4cc2bad951a2002af9b033"
+    },
+    {
+      "order": 86,
       "cwd": "Externals/SFML/SFML",
       "hashMode": "lf-normalized",
       "path": "patches/dolphin-wasm/submodules/0001-sfml-emscripten-config.patch",
@@ -684,7 +716,7 @@
       "sha256": "f82197a21fe982ad83f6ee7bbf5a03839b1cebd4d64da3eab11263842bf61d89"
     },
     {
-      "order": 83,
+      "order": 87,
       "cwd": "Externals/xxhash/xxHash",
       "hashMode": "lf-normalized",
       "path": "patches/dolphin-wasm/submodules/0002-xxhash-wasm-simd-scalar.patch",

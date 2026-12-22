@@ -1,0 +1,164 @@
+diff --git a/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp b/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp
+index e2e189cadd2b420a69f9fe83962e2a8a2f168fff..9d64088f96d8169f4e59d8596e4a08329d034df5 100644
+--- a/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp
++++ b/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp
+@@ -283,6 +283,8 @@ constexpr u32 DOLPHIN_WEB_DISABLE_COMPILE_THROTTLE = 1u << 22; // §28ce cap JIT
+ constexpr u32 DOLPHIN_WEB_DISABLE_WASM_BATCH = 1u << 26;
+ // Queue cached blocks after fewer executions (bit 25 below).
+ constexpr u32 DOLPHIN_WEB_DISABLE_EARLY_BATCH = 1u << 25;
++// Pass the slot to batches with a fixed state address (bit 25, below).
++constexpr u32 DOLPHIN_WEB_DISABLE_WASM_SLOT_ARGUMENT = 1u << 25;
+ // Kill switch for the branch-hint section on JIT block modules.
+ constexpr u32 DOLPHIN_WEB_DISABLE_WASM_BRANCH_HINTS = 1u << 27;
+ // Kill switch for the rotate form of the JIT's 32-bit byte swap.
+@@ -304,8 +306,8 @@ constexpr u32 DOLPHIN_WEB_DISABLE_WASM_FP_MEM_SELECT = 1u << 25;
+ // Kill switch for the compact fallback dispatch table, the folded integer
+ // block endings, the float memory bank select, the compact integer CR writes, the
+ // specialized integer D-form accesses, the fused warm-block dispatch, early
+-// pooling of cached blocks and the fused integer dispatch (every mask bit is
+-// taken, so they share one). The host also reads
++// pooling of cached blocks, the fused integer dispatch and the direct batch-slot
++// argument (every mask bit is taken, so they share one). The host also reads
+ // this bit as the legacy ClearRect-off switch, so pass ?wgpuclearrect=1 with it.
+ constexpr u32 DOLPHIN_WEB_DISABLE_COMPACT_DISPATCH = 1u << 25;
+ #if DOLPHIN_WEB_STATIC_EXIT_LINKS
+@@ -8865,22 +8867,37 @@ void CachedInterpreter::ExecuteOneBlock([[maybe_unused]] bool allow_redispatch)
+       {
+         const auto& operands =
+             *reinterpret_cast<const WasmBlockOperands*>(normal_entry + sizeof(AnyCallback));
+-        if (operands.hits < WASM_BATCH_HIT_THRESHOLD || !operands.end_block)
+-          break;
+-
+-        // A helper can invalidate this block. Capture everything before the call.
+-        cycles = operands.downcount;
+-        loads = operands.num_load_stores;
+-        fp = operands.num_fp_inst;
++        const auto invoke = [&] {
++          ++s_wasm_block_run_count;
++          using WasmBlockFunction = int (*)(int);
++          const int halted =
++              reinterpret_cast<WasmBlockFunction>(static_cast<std::uintptr_t>(operands.handle))(
++                  operands.Argument(reinterpret_cast<std::uintptr_t>(&ppc_state)));
++          return halted;
++        };
++
++        // A helper can invalidate the record. Only use captured values after the call.
++        const u32 counts = operands.hits;
+         completed = &operands.links;
+-        ++s_wasm_block_run_count;
+-        s_wasm_batch_slot = operands.batch_slot;
+-        using WasmBlockFunction = int (*)(int);
+-        const int halted =
+-            reinterpret_cast<WasmBlockFunction>(static_cast<std::uintptr_t>(operands.handle))(
+-                static_cast<int>(reinterpret_cast<std::uintptr_t>(&ppc_state)));
+-        if (halted)
+-          completed = nullptr;
++        if (counts & WasmBlockOperands::SLOT_WITH_COUNTS)
++        {
++          if (invoke())
++            completed = nullptr;
++          cycles = counts & 0x7fff;
++          loads = (counts >> 15) & 0xff;
++          fp = (counts >> 23) & 0xff;
++        }
++        else
++        {
++          if (counts < WASM_BATCH_HIT_THRESHOLD || !operands.end_block)
++            break;
++          cycles = operands.downcount;
++          loads = operands.num_load_stores;
++          fp = operands.num_fp_inst;
++          s_wasm_batch_slot = operands.batch_slot;
++          if (invoke())
++            completed = nullptr;
++        }
+       }
+       else if (fused_integer)
+       {
+@@ -12173,7 +12190,7 @@ DOLPHIN_WEB_DIRECT_WASM_BLOCK_INLINE s32 CachedInterpreter::RunWasmBlock(
+   }
+   const int halted =
+       reinterpret_cast<WasmBlockFunction>(static_cast<std::uintptr_t>(operands.handle))(
+-          static_cast<int>(reinterpret_cast<std::uintptr_t>(&ppc_state)));
++          operands.Argument(reinterpret_cast<std::uintptr_t>(&ppc_state)));
+   if (halted)
+     return 0;
+   if (operands.end_block)
+@@ -12241,8 +12258,20 @@ void CachedInterpreter::MaybeBuildWasmBatch()
+   const u32 n = static_cast<u32>(members.size());
+   for (u32 i = 0; i < n; ++i)
+     body.insert(body.end(), {0x02, 0x40});  // block (empty)
+-  EmitI32Const(body, static_cast<u32>(reinterpret_cast<std::uintptr_t>(&s_wasm_batch_slot)));
+-  body.insert(body.end(), {0x28, 0x02, 0x00});  // i32.load
++  const bool slot_argument = !DolphinWebHelperDisabled(DOLPHIN_WEB_DISABLE_WASM_SLOT_ARGUMENT);
++  if (slot_argument)
++  {
++    // Only transient batches belong to this interpreter. Leave the selector
++    // on the stack and restore the normal meaning of local 0 for every member.
++    EmitLocalGet(body, 0);
++    EmitI32Const(body, static_cast<u32>(reinterpret_cast<std::uintptr_t>(&m_ppc_state)));
++    EmitLocalSet(body, 0);
++  }
++  else
++  {
++    EmitI32Const(body, static_cast<u32>(reinterpret_cast<std::uintptr_t>(&s_wasm_batch_slot)));
++    body.insert(body.end(), {0x28, 0x02, 0x00});  // i32.load
++  }
+   body.push_back(0x0e);                         // br_table
+   EmitU32Leb(body, n - 1);
+   for (u32 i = 0; i + 1 < n; ++i)
+@@ -12272,6 +12301,8 @@ void CachedInterpreter::MaybeBuildWasmBatch()
+     s_wasm_block_bodies.erase(operands->handle);
+     operands->batch_slot = i;
+     operands->handle = handle;
++    if (slot_argument)
++      operands->UseSlotArgument();
+   }
+   const u32 batches = s_wasm_batch_count.fetch_add(1, std::memory_order_relaxed) + 1;
+   const u32 blocks = s_wasm_batched_block_count.fetch_add(n, std::memory_order_relaxed) + n;
+diff --git a/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.h b/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.h
+index 8384a9838e4c07106851e07f4ce4803c440f983e..44464f9db8cd8d508dc0a0a2bf82052a21acbd3c 100644
+--- a/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.h
++++ b/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.h
+@@ -4,6 +4,7 @@
+ #pragma once
+ 
+ #include <cstddef>
++#include <cstdint>
+ 
+ #include "Common/CommonTypes.h"
+ #include "Common/RangeSizeSet.h"
+@@ -96,7 +97,7 @@ private:
+   static s32 FastIntSequence(std::ostream& stream, const IntSequenceOperands& operands);
+ #endif
+   bool TryWriteWasmBlock(u32 nextPC);
+-  static void MaybeBuildWasmBatch();
++  void MaybeBuildWasmBatch();
+   static void ResetWasmBatches();
+ #endif
+ 
+@@ -408,6 +409,24 @@ struct CachedInterpreter::WasmBlockOperands
+   StaticExitLinks::Descriptor links{};
+ #endif
+ #line 333
++  // After promotion the hit counter is dead. Tag it with the calling convention
++  // of this handle, independent of later mask changes. A full block can also
++  // carry all three accounting values in one word across the indirect call.
++  static constexpr u32 SLOT_ONLY = 1u << 30;
++  static constexpr u32 SLOT_WITH_COUNTS = 1u << 31;
++
++  void UseSlotArgument()
++  {
++    hits = SLOT_ONLY;
++    if (end_block && downcount <= 0x7fff && num_load_stores <= 0xff && num_fp_inst <= 0xff)
++      hits = SLOT_WITH_COUNTS | (num_fp_inst << 23) | (num_load_stores << 15) | downcount;
++  }
++
++  int Argument(std::uintptr_t state) const
++  {
++    return static_cast<int>(hits >= SLOT_ONLY ? batch_slot : state);
++  }
++
+   // Pooled-tier-up batching: run count until the block is queued, and its
+   // br_table slot once its body lives in a shared batch function. Both are
+   // written in place by RunWasmBlock/MaybeBuildWasmBatch (code space is

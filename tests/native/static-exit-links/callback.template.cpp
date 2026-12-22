@@ -28,7 +28,8 @@ public:
 /* WASM_DISASSEMBLY */
 
 void CachedInterpreter::EmitWasmForTest(bool did_merge, bool compiled_entire_block,
-    bool compiled_block_ends_with_branch, bool write_npc, u32 block_next_pc, const std::vector<CodeOp>& ops)
+    bool compiled_block_ends_with_branch, bool write_npc, u32 block_next_pc,
+    const std::vector<CodeOp>& ops, bool cached_body)
 {
   const s32 handle = 1;
   const u32 eff_downcount = 7, eff_loadstores = 3, eff_fpinst = 2;
@@ -107,6 +108,25 @@ int main()
       const auto result = scope.Resolve(&f.cache, &candidate, epoch, 2, candidate.pc);
       if (halted || !ending) require(result.decision == L::Decision::NoCompletion, "halt/prefix cannot publish at matching PC");
       else require(result.entry == (linked ? code : nullptr), "normal WASM termination publishes");
+    }
+    for (bool cached : {false, true}) {
+      Fixture f; auto& block = f.cache.Add(0x1000, 2, f.storage.data(), f.storage.data() + 512);
+      f.emitter.js.curBlock = &block; f.emitter.SetCodePtr(block.normalEntry, block.near_end);
+      f.emitter.EmitWasmForTest(false, true, false, true, 0x2000, {}, cached);
+      auto* op = reinterpret_cast<CachedInterpreter::WasmBlockOperands*>(
+          block.normalEntry + sizeof(CachedInterpreter::AnyCallback));
+      s_wasm_block_bodies[op->handle] = {0};
+      wasm_call = [](s32, PowerPC::PowerPCState&) { return 0; };
+      PowerPC::PowerPCState state;
+      const u32 runs = cached ? 16 : 200;
+      for (u32 i = 1; i <= runs + 1; ++i) {
+        CachedInterpreter::RunWasmBlock(state, *op);
+        require(s_wasm_batch_pending.size() == (i >= runs ? 1u : 0u), "queue boundary");
+      }
+      require(s_wasm_batch_pending.front().first == reinterpret_cast<u8*>(op) &&
+              s_wasm_batch_pending.front().second == op->handle, "original record and handle");
+      s_wasm_batch_pending.clear();
+      s_wasm_block_bodies.clear();
     }
   });
   group("fused full partial merged and skipped-tail emission registers exact actual terminal", [] {

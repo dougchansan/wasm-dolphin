@@ -611,7 +611,12 @@ void EnsureRuntime()
   Config::SetBase(Config::MAIN_OVERCLOCK_ENABLE, true);
   Config::SetBase(Config::MAIN_OVERCLOCK, s_cpu_overclock);
   Config::SetBase(Config::MAIN_PRECISION_FRAME_TIMING, false);
-  Config::SetBase(Config::MAIN_RUSH_FRAME_PRESENTATION, true);
+  // Rush presentation hands each frame over the moment it is finished, so the
+  // presenter inherits the core's uneven frame-to-frame timing. With it off,
+  // the throttle waits before the hand-over and frames arrive evenly. Measured
+  // on the Mario Kart Wii race at full speed: dropped presents fell from ~234
+  // to ~132 per minute and the present-interval spread from 3.1 to 2.3 ms.
+  Config::SetBase(Config::MAIN_RUSH_FRAME_PRESENTATION, false);
   Config::SetBase(Config::MAIN_SMOOTH_EARLY_PRESENTATION, true);
   Config::SetBase(Config::MAIN_SYNC_ON_SKIP_IDLE, false);
   Config::SetBase(Config::MAIN_ACCURATE_FMADDS, false);

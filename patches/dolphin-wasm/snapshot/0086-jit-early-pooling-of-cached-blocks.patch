@@ -1,0 +1,121 @@
+diff --git a/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp b/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp
+index 6dbb045a69c8a247ff0acc0c643aa0b8cb50c5ea..af1291190591180c74056888d0d3d05cf27569b3 100644
+--- a/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp
++++ b/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp
+@@ -126,6 +126,7 @@ StaticExitLinks::Stats s_static_link_stats;
+ // returned index fails with "table index is out of bounds".
+ EM_JS(int, DolphinWeb_CachedInterpreterCompileWasmBlock,
+       (const unsigned char* bytes_ptr, int bytes_len, const char* cache_key_ptr,
++       unsigned char* cache_hit_ptr,
+        int read_u32_index, int write_u32_index,
+        int read_u8_index, int write_u8_index, int read_u16_index, int write_u16_index,
+        int lfs_index, int stfs_index, int lfd_index, int fmr_index, int system_index,
+@@ -176,6 +177,7 @@ EM_JS(int, DolphinWeb_CachedInterpreterCompileWasmBlock,
+       }
+     }
+   } else {
++    if (cache_hit_ptr) Module.HEAPU8[cache_hit_ptr] = 1;
+     _DolphinWeb_RecordCacheHit();
+   }
+   const inst_t0 = (typeof performance !== "undefined" && performance.now) ? performance.now() : 0;
+@@ -279,6 +281,8 @@ constexpr u32 DOLPHIN_WEB_DISABLE_COMPILE_THROTTLE = 1u << 22; // §28ce cap JIT
+ // Pooled tier-up: warm JIT blocks are re-emitted into shared batch functions
+ // so V8's per-function tier-up budget is pooled and they reach TurboFan sooner.
+ constexpr u32 DOLPHIN_WEB_DISABLE_WASM_BATCH = 1u << 26;
++// Queue cached blocks after fewer executions (bit 25 below).
++constexpr u32 DOLPHIN_WEB_DISABLE_EARLY_BATCH = 1u << 25;
+ // Kill switch for the branch-hint section on JIT block modules.
+ constexpr u32 DOLPHIN_WEB_DISABLE_WASM_BRANCH_HINTS = 1u << 27;
+ // Kill switch for the rotate form of the JIT's 32-bit byte swap.
+@@ -299,8 +303,8 @@ constexpr u32 DOLPHIN_WEB_DISABLE_WASM_FP_GUARD_ELISION = 1u << 24;
+ constexpr u32 DOLPHIN_WEB_DISABLE_WASM_FP_MEM_SELECT = 1u << 25;
+ // Kill switch for the compact fallback dispatch table, the folded integer
+ // block endings, the float memory bank select, the compact integer CR writes, the
+-// specialized integer D-form accesses and the fused warm-block dispatch (every mask
+-// bit is taken, so they share one). The host also reads
++// specialized integer D-form accesses, the fused warm-block dispatch and early
++// pooling of cached blocks (every mask bit is taken, so they share one). The host also reads
+ // this bit as the legacy ClearRect-off switch, so pass ?wgpuclearrect=1 with it.
+ constexpr u32 DOLPHIN_WEB_DISABLE_COMPACT_DISPATCH = 1u << 25;
+ #if DOLPHIN_WEB_STATIC_EXIT_LINKS
+@@ -346,8 +350,8 @@ u32 s_wasm_block_compile_count = 0;
+ u32 s_wasm_block_merge_count = 0; // §28bx adjacent-block merges performed
+ u32 s_wasm_regalloc_dead_store_skip_count = 0; // §28by GPR dead-store skips (per emit, sum across blocks)
+ u32 s_wasm_block_run_count = 0;
+-// Pooled tier-up batching state (CPU thread only). A block that has run
+-// WASM_BATCH_HIT_THRESHOLD times is queued; queued bodies are re-emitted, up
++// Pooled tier-up batching state (CPU thread only). When a block's hit counter
++// reaches WASM_BATCH_HIT_THRESHOLD it is queued. Queued bodies are re-emitted, up
+ // to WASM_BATCH_MAX at a time, into one function that dispatches on
+ // s_wasm_batch_slot with br_table. V8 charges its tier-up budget per function,
+ // so pooling warm blocks gets them to optimized code far sooner.
+@@ -8637,7 +8641,7 @@ int CompileWasmCachedInterpreterBlockForTest(const std::vector<u8>& bytes, bool
+   if (!cacheable)
+     cache_key[0] = '\0';
+   return DolphinWeb_CachedInterpreterCompileWasmBlock(
+-      bytes.data(), static_cast<int>(bytes.size()), cache_key.data(), read_u32_index,
++      bytes.data(), static_cast<int>(bytes.size()), cache_key.data(), nullptr, read_u32_index,
+       write_u32_index, read_u8_index, write_u8_index, read_u16_index, write_u16_index, lfs_index,
+       stfs_index, lfd_index, fmr_index, system_index, fp_index, fctiwz_index, interpret_index,
+       fastcheck_gpfifo_index, fast_os_interrupt_call_index, fast_melee_input_status_call_index,
+@@ -12610,8 +12614,11 @@ bool CachedInterpreter::TryWriteWasmBlock(u32 nextPC)
+   const auto fast_melee_service_poll_call_index = static_cast<int>(
+       reinterpret_cast<std::uintptr_t>(&DolphinWeb_CachedInterpreterFastMeleeServicePollCall));
+   const auto cache_key = DolphinWeb_MakeWasmBlockCacheKey(bytes);
++  u8 cache_hit = 0;
++  const bool early_batch = !DolphinWebHelperDisabled(DOLPHIN_WEB_DISABLE_EARLY_BATCH);
+   const int handle = DolphinWeb_CachedInterpreterCompileWasmBlock(
+-      bytes.data(), static_cast<int>(bytes.size()), cache_key.data(), read_u32_index,
++      bytes.data(), static_cast<int>(bytes.size()), cache_key.data(),
++      early_batch ? &cache_hit : nullptr, read_u32_index,
+       write_u32_index, read_u8_index, write_u8_index, read_u16_index, write_u16_index, lfs_index,
+       stfs_index, lfd_index, fmr_index, system_index, fp_index, fctiwz_index, interpret_index,
+       fastcheck_gpfifo_index, fast_os_interrupt_call_index, fast_melee_input_status_call_index,
+@@ -12624,6 +12631,7 @@ bool CachedInterpreter::TryWriteWasmBlock(u32 nextPC)
+   }
+ 
+   ++s_wasm_block_compile_count;
++  bool cached_body = false;
+   if (!DolphinWebHelperDisabled(DOLPHIN_WEB_DISABLE_WASM_BATCH))
+   {
+     // Bodies of blocks that were freed before warming up are never removed
+@@ -12633,7 +12641,10 @@ bool CachedInterpreter::TryWriteWasmBlock(u32 nextPC)
+       s_wasm_block_bodies.clear();
+     std::vector<u8> instructions;
+     if (ExtractWasmBlockInstructions(bytes, &instructions))
++    {
+       s_wasm_block_bodies.insert_or_assign(handle, std::move(instructions));
++      cached_body = cache_hit != 0;
++    }
+   }
+   if (did_merge)
+     ++s_wasm_block_merge_count;
+@@ -12653,6 +12664,11 @@ bool CachedInterpreter::TryWriteWasmBlock(u32 nextPC)
+   // or ends in a branch) — never the partial non-fused tail below.
+   const bool fuse_end_block =
+       did_merge || compiled_entire_block || compiled_block_ends_with_branch;
++  // Keep one threshold in both dispatch paths. A cache hit still has to run
++  // often enough to filter out one-off blocks after a state load.
++  constexpr u32 cached_runs = 16;
++  static_assert(cached_runs > 0 && cached_runs < WASM_BATCH_HIT_THRESHOLD);
++  const u32 initial_hits = cached_body ? WASM_BATCH_HIT_THRESHOLD - cached_runs : 0;
+ #if DOLPHIN_WEB_STATIC_EXIT_LINKS
+   StaticExitLinks::Descriptor static_links;
+   if (fuse_end_block)
+@@ -12671,14 +12687,14 @@ bool CachedInterpreter::TryWriteWasmBlock(u32 nextPC)
+       GetWritableCodePtr() + sizeof(AnyCallback));
+   Write(RunWasmBlock,
+         {handle, block_next_pc, eff_downcount, eff_loadstores, eff_fpinst,
+-         static_cast<s32>(fuse_end_block ? 1 : 0), static_links});
++         static_cast<s32>(fuse_end_block ? 1 : 0), static_links, initial_hits});
+   if (!HasWriteFailed())
+     RegisterStaticExitLinks(&emitted->links);
+ #else
+ #line 11081
+   Write(RunWasmBlock,
+         {handle, block_next_pc, eff_downcount, eff_loadstores, eff_fpinst,
+-         static_cast<s32>(fuse_end_block ? 1 : 0)});
++         static_cast<s32>(fuse_end_block ? 1 : 0), initial_hits});
+ #endif
+ #line 11084
+ 
