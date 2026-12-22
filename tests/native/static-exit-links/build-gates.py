@@ -30,6 +30,7 @@ source = source.replace('  bool debug = false,', '''  PowerPC::PowerPCState m_pp
   bool native_direct_wasm = false;
   void Jit(u32 pc) { require(L::active_context == expected_context_at_jit, "source context must close before miss compilation"); ++jit_calls; jit_pc = pc; }
   void ExecuteOneBlock(bool allow_redispatch = true); void SingleStep();
+  void MaybeBuildWasmBatch();
   struct IntSequenceOperands;
   static s32 FastInteger(PowerPC::PowerPCState&, const FastInstructionOperands&);
   static s32 FastIntSequence(PowerPC::PowerPCState&, const IntSequenceOperands&);
@@ -60,6 +61,13 @@ kernel = '''  while (true)
 execute = execute[:begin] + kernel + execute[end:]
 step = function(candidate, 'void CachedInterpreter::SingleStep()')
 extra = (OWN / 'gate.template.cpp').read_text(encoding='utf8')
+# Build actual transient modules. Stub only installation and the host configuration.
+batch = candidate[candidate.index('void EmitU32Leb('):candidate.index('struct WasmStateLayout\n')]
+for marker in ('bool FindColdElseIfs(', 'std::vector<u8> WrapWasmFunctions(',
+               'void EmitLocalGet(', 'void EmitLocalSet(', 'void EmitI32Const(',
+               'void CachedInterpreter::MaybeBuildWasmBatch('):
+    batch += '\n' + function(candidate, marker)
+extra = extra.replace('/* BATCH */', batch)
 extra = extra.replace('/* INTEGER */', function(candidate, 's32 CachedInterpreter::FastIntSequence(') +
                       '\n' + function(candidate, 'void CachedInterpreter::ApplyIntSequence('))
 extra = extra.replace('/* EXECUTION */', execute + '\n' + step)
