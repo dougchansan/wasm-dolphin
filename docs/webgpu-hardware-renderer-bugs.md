@@ -82,6 +82,10 @@ Mario Kart Wii still averages ~44% game speed on the hardware path against
 `src/game-profiles.js` -- now on performance grounds rather than the
 correctness grounds recorded before.
 
+Update, 2026-12-22: the JIT and dispatch patches 0075-0089 brought the
+hardware path to ~60 fps in the race on the larger-L3 cores, so `RMCE01` now
+defaults to `hardware`.
+
 The software path crops its own output on some Mario Kart Wii screens (menu
 dialogs run off the right edge, and the pause overlay is drawn oversized).
 That is a software-path presentation fault, unrelated to this work, and it is

@@ -1,0 +1,310 @@
+diff --git a/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp b/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp
+index 9d64088f96d8169f4e59d8596e4a08329d034df5..d90e398121ca2bfc6cc81c2763fe99950b930e32 100644
+--- a/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp
++++ b/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp
+@@ -114,6 +114,12 @@ StaticExitLinks::Stats s_static_link_stats;
+ #pragma clang diagnostic push
+ #pragma clang diagnostic ignored "-Wmissing-variable-declarations"
+ #endif
++// Set to false to keep single-export modules even when bit 25 is clear.
++EM_JS(int, DolphinWeb_GroupWasmBatches, (), {
++  const groupBatches = true;
++  return groupBatches ? 1 : 0;
++});
++
+ // Synchronous WASM JIT block compile, called from the pthread that owns
+ // the cached interpreter. Day-6 attempted to move this off the pthread
+ // onto the discio worker (so a persistent IndexedDB-backed
+@@ -181,7 +187,7 @@ EM_JS(int, DolphinWeb_CachedInterpreterCompileWasmBlock,
+     _DolphinWeb_RecordCacheHit();
+   }
+   const inst_t0 = (typeof performance !== "undefined" && performance.now) ? performance.now() : 0;
+-  const fn =
++  const functions =
+       new WebAssembly.Instance(mod, {
+         env: {
+           memory: wasmMemory,
+@@ -205,13 +211,21 @@ EM_JS(int, DolphinWeb_CachedInterpreterCompileWasmBlock,
+           fast_melee_status_call: wasmTable.get(fast_melee_status_call_index),
+           fast_melee_service_poll_call: wasmTable.get(fast_melee_service_poll_call_index)
+         }
+-      }).exports.f;
++      }).exports;
+   const inst_t1 = (typeof performance !== "undefined" && performance.now) ? performance.now() : 0;
+   const inst_us = Math.floor((inst_t1 - inst_t0) * 1000);
+   _DolphinWeb_RecordInstanceUs(inst_us);
+   const index = wasmTable.length;
+-  wasmTable.grow(1);
+-  wasmTable.set(index, fn);
++  if (functions["f1"]) {
++    // Only transient grouped modules have f1. Publish in numeric order.
++    const count = Object.keys(functions).length;
++    wasmTable.grow(count);
++    for (let i = 0; i < count; ++i)
++      wasmTable.set(index + i, functions[i ? "f" + i : "f"]);
++  } else {
++    wasmTable.grow(1);
++    wasmTable.set(index, functions.f);
++  }
+   return index | 0;
+ });
+ 
+@@ -285,6 +299,8 @@ constexpr u32 DOLPHIN_WEB_DISABLE_WASM_BATCH = 1u << 26;
+ constexpr u32 DOLPHIN_WEB_DISABLE_EARLY_BATCH = 1u << 25;
+ // Pass the slot to batches with a fixed state address (bit 25, below).
+ constexpr u32 DOLPHIN_WEB_DISABLE_WASM_SLOT_ARGUMENT = 1u << 25;
++// Put independent batch functions in one instance (bit 25, below).
++constexpr u32 DOLPHIN_WEB_DISABLE_WASM_BATCH_GROUPS = 1u << 25;
+ // Kill switch for the branch-hint section on JIT block modules.
+ constexpr u32 DOLPHIN_WEB_DISABLE_WASM_BRANCH_HINTS = 1u << 27;
+ // Kill switch for the rotate form of the JIT's 32-bit byte swap.
+@@ -306,8 +322,9 @@ constexpr u32 DOLPHIN_WEB_DISABLE_WASM_FP_MEM_SELECT = 1u << 25;
+ // Kill switch for the compact fallback dispatch table, the folded integer
+ // block endings, the float memory bank select, the compact integer CR writes, the
+ // specialized integer D-form accesses, the fused warm-block dispatch, early
+-// pooling of cached blocks, the fused integer dispatch and the direct batch-slot
+-// argument (every mask bit is taken, so they share one). The host also reads
++// pooling of cached blocks, the fused integer dispatch, the direct batch-slot
++// argument and grouped batch modules (every mask bit is taken, so they share
++// one). The host also reads
+ // this bit as the legacy ClearRect-off switch, so pass ?wgpuclearrect=1 with it.
+ constexpr u32 DOLPHIN_WEB_DISABLE_COMPACT_DISPATCH = 1u << 25;
+ #if DOLPHIN_WEB_STATIC_EXIT_LINKS
+@@ -359,9 +376,8 @@ u32 s_wasm_regalloc_dead_store_skip_count = 0; // §28by GPR dead-store skips (p
+ u32 s_wasm_block_run_count = 0;
+ // Pooled tier-up batching state (CPU thread only). When a block's hit counter
+ // reaches WASM_BATCH_HIT_THRESHOLD it is queued. Queued bodies are re-emitted, up
+-// to WASM_BATCH_MAX at a time, into one function that dispatches on
+-// s_wasm_batch_slot with br_table. V8 charges its tier-up budget per function,
+-// so pooling warm blocks gets them to optimized code far sooner.
++// to WASM_BATCH_MAX per module, into independent br_table functions.
++// V8 charges its tier-up budget per function.
+ constexpr u32 WASM_BATCH_HIT_THRESHOLD = 200;
+ constexpr std::size_t WASM_BATCH_MAX = 64;
+ constexpr std::size_t WASM_BATCH_MIN = 16;
+@@ -8340,7 +8356,7 @@ bool FindColdElseIfs(const std::vector<u8>& body, std::vector<u32>* out)
+   return false;
+ }
+ 
+-std::vector<u8> WrapWasmBlockModule(const std::vector<u8>& body)
++std::vector<u8> WrapWasmFunctions(std::span<const std::vector<u8>> bodies)
+ {
+   std::vector<u8> bytes = {0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00};
+ 
+@@ -8390,13 +8406,21 @@ std::vector<u8> WrapWasmBlockModule(const std::vector<u8>& body)
+   EmitU32Leb(imports, DOLPHIN_WASM_MEMORY_PAGES);
+   EmitSection(bytes, 2, imports);
+ 
+-  EmitSection(bytes, 3, {0x01, 0x00});
++  const auto count = static_cast<u32>(bodies.size());
++  const u32 first = WASM_IMPORT_FAST_MELEE_SERVICE_POLL_CALL_INDEX + 1;
++  std::vector<u8> functions;
++  EmitU32Leb(functions, count);
++  functions.resize(functions.size() + count, 0);  // All functions have type 0.
++  EmitSection(bytes, 3, functions);
+ 
+   std::vector<u8> exports;
+-  exports.push_back(0x01);
+-  EmitName(exports, "f");
+-  exports.push_back(0x00);
+-  EmitU32Leb(exports, WASM_IMPORT_FAST_MELEE_SERVICE_POLL_CALL_INDEX + 1);
++  EmitU32Leb(exports, count);
++  for (u32 i = 0; i < count; ++i)
++  {
++    EmitName(exports, i == 0 ? "f" : "f" + std::to_string(i));
++    exports.push_back(0x00);
++    EmitU32Leb(exports, first + i);
++  }
+   EmitSection(bytes, 7, exports);
+ 
+   // Branch hints (the "metadata.code.branch_hint" custom section). Every fast
+@@ -8410,8 +8434,12 @@ std::vector<u8> WrapWasmBlockModule(const std::vector<u8>& body)
+   // byte patterns the RAM range checks end in (`i32.le_u; if` and
+   // `i32.le_u; i32.and; if`). The section is advisory, so a hint cannot change
+   // what a block computes.
+-  if (!DolphinWebHelperDisabled(DOLPHIN_WEB_DISABLE_WASM_BRANCH_HINTS))
++  std::vector<u8> hints;
++  u32 hinted = 0;
++  const bool emit_hints = !DolphinWebHelperDisabled(DOLPHIN_WEB_DISABLE_WASM_BRANCH_HINTS);
++  for (u32 f = 0; emit_hints && f < count; ++f)
+   {
++    const auto& body = bodies[f];
+     std::vector<u32> hint_offsets;
+     if (DolphinWebHelperDisabled(DOLPHIN_WEB_DISABLE_WASM_STRUCTURAL_HINTS) ||
+         !FindColdElseIfs(body, &hint_offsets))
+@@ -8429,10 +8457,8 @@ std::vector<u8> WrapWasmBlockModule(const std::vector<u8>& body)
+     std::sort(hint_offsets.begin(), hint_offsets.end());
+     if (!hint_offsets.empty())
+     {
+-      std::vector<u8> hints;
+-      EmitName(hints, "metadata.code.branch_hint");
+-      hints.push_back(0x01);  // one function
+-      EmitU32Leb(hints, WASM_IMPORT_FAST_MELEE_SERVICE_POLL_CALL_INDEX + 1);
++      ++hinted;
++      EmitU32Leb(hints, first + f);
+       EmitU32Leb(hints, static_cast<u32>(hint_offsets.size()));
+       for (const u32 offset : hint_offsets)
+       {
+@@ -8440,18 +8466,33 @@ std::vector<u8> WrapWasmBlockModule(const std::vector<u8>& body)
+         hints.push_back(0x01);  // hint size
+         hints.push_back(0x01);  // likely taken
+       }
+-      EmitSection(bytes, 0, hints);
+     }
+   }
++  if (hinted)
++  {
++    std::vector<u8> section;
++    EmitName(section, "metadata.code.branch_hint");
++    EmitU32Leb(section, hinted);
++    section.insert(section.end(), hints.begin(), hints.end());
++    EmitSection(bytes, 0, section);
++  }
+ 
+   std::vector<u8> code;
+-  code.push_back(0x01);
+-  EmitU32Leb(code, static_cast<u32>(body.size()));
+-  code.insert(code.end(), body.begin(), body.end());
++  EmitU32Leb(code, count);
++  for (const auto& body : bodies)
++  {
++    EmitU32Leb(code, static_cast<u32>(body.size()));
++    code.insert(code.end(), body.begin(), body.end());
++  }
+   EmitSection(bytes, 10, code);
+   return bytes;
+ }
+ 
++std::vector<u8> WrapWasmBlockModule(const std::vector<u8>& body)
++{
++  return WrapWasmFunctions({&body, 1});
++}
++
+ std::vector<u8> BuildWasmCachedInterpreterBlockBody(std::span<const PPCAnalyst::CodeOp> ops,
+                                                     const WasmStateLayout& layout, u32 next_pc,
+                                                     bool write_npc, bool allow_interpret_fallback,
+@@ -12224,7 +12265,11 @@ void CachedInterpreter::MaybeBuildWasmBatch()
+     ResetWasmBatches();
+     return;
+   }
+-  if (s_wasm_batch_pending.size() < WASM_BATCH_MIN &&
++  static const bool allow_groups = DolphinWeb_GroupWasmBatches() != 0;
++  const bool grouped =
++      allow_groups && !DolphinWebHelperDisabled(DOLPHIN_WEB_DISABLE_WASM_BATCH_GROUPS);
++  const auto target = grouped ? WASM_BATCH_MAX : WASM_BATCH_MIN;
++  if (s_wasm_batch_pending.size() < target &&
+       ++s_wasm_batch_wait_slices < WASM_BATCH_MAX_WAIT_SLICES)
+     return;
+   s_wasm_batch_wait_slices = 0;
+@@ -12250,42 +12295,53 @@ void CachedInterpreter::MaybeBuildWasmBatch()
+   if (members.empty())
+     return;
+ 
+-  // Locals: the superset of every block layout (incl. the fastmem-hoist flag).
+-  std::vector<u8> body = {0x06, 0x03, 0x7f, 0x02, 0x7e, 0x01, 0x7c, 0x01, 0x7f, 0x20, 0x7f,
+-                          0x01, 0x7f};
+-  if (!DolphinWebHelperDisabled(DOLPHIN_WEB_DISABLE_WASM_FP_STATE_LOCALS))
+-    body[11] = static_cast<u8>(0x01 + WASM_FP_STATE_SLOTS);  // plus the MSR/HID2/GQR locals 41..50
+   const u32 n = static_cast<u32>(members.size());
+-  for (u32 i = 0; i < n; ++i)
+-    body.insert(body.end(), {0x02, 0x40});  // block (empty)
++  const u32 count = grouped ? std::max(1u, n / static_cast<u32>(WASM_BATCH_MIN)) : 1;
++  const auto batch = [&](u32 f) {
++    const u32 first = f * n / count;
++    return std::span{members}.subspan(first, (f + 1) * n / count - first);
++  };
+   const bool slot_argument = !DolphinWebHelperDisabled(DOLPHIN_WEB_DISABLE_WASM_SLOT_ARGUMENT);
+-  if (slot_argument)
+-  {
+-    // Only transient batches belong to this interpreter. Leave the selector
+-    // on the stack and restore the normal meaning of local 0 for every member.
+-    EmitLocalGet(body, 0);
+-    EmitI32Const(body, static_cast<u32>(reinterpret_cast<std::uintptr_t>(&m_ppc_state)));
+-    EmitLocalSet(body, 0);
+-  }
+-  else
+-  {
+-    EmitI32Const(body, static_cast<u32>(reinterpret_cast<std::uintptr_t>(&s_wasm_batch_slot)));
+-    body.insert(body.end(), {0x28, 0x02, 0x00});  // i32.load
+-  }
+-  body.push_back(0x0e);                         // br_table
+-  EmitU32Leb(body, n - 1);
+-  for (u32 i = 0; i + 1 < n; ++i)
+-    EmitU32Leb(body, i);
+-  EmitU32Leb(body, n - 1);
+-  for (const auto& member : members)
+-  {
+-    body.push_back(0x0b);  // end of the block whose label selects this body
+-    body.insert(body.end(), member.second->begin(), member.second->end());
+-    body.push_back(0x0f);  // return the body's result
++  std::vector<std::vector<u8>> bodies(count);
++  for (u32 f = 0; f < count; ++f)
++  {
++    const u32 size = static_cast<u32>(batch(f).size());
++    // Locals: the superset of every block layout (incl. the fastmem-hoist flag).
++    auto& body = bodies[f];
++    body = {0x06, 0x03, 0x7f, 0x02, 0x7e, 0x01, 0x7c, 0x01, 0x7f, 0x20, 0x7f,
++            0x01, 0x7f};
++    if (!DolphinWebHelperDisabled(DOLPHIN_WEB_DISABLE_WASM_FP_STATE_LOCALS))
++      body[11] = static_cast<u8>(0x01 + WASM_FP_STATE_SLOTS);
++    for (u32 i = 0; i < size; ++i)
++      body.insert(body.end(), {0x02, 0x40});  // block (empty)
++    if (slot_argument)
++    {
++      // Only transient batches belong to this interpreter. Leave the selector
++      // on the stack and restore the normal meaning of local 0 for every member.
++      EmitLocalGet(body, 0);
++      EmitI32Const(body, static_cast<u32>(reinterpret_cast<std::uintptr_t>(&m_ppc_state)));
++      EmitLocalSet(body, 0);
++    }
++    else
++    {
++      EmitI32Const(body, static_cast<u32>(reinterpret_cast<std::uintptr_t>(&s_wasm_batch_slot)));
++      body.insert(body.end(), {0x28, 0x02, 0x00});  // i32.load
++    }
++    body.push_back(0x0e);  // br_table
++    EmitU32Leb(body, size - 1);
++    for (u32 i = 0; i + 1 < size; ++i)
++      EmitU32Leb(body, i);
++    EmitU32Leb(body, size - 1);
++    for (const auto& member : batch(f))
++    {
++      body.push_back(0x0b);  // end of the block whose label selects this body
++      body.insert(body.end(), member.second->begin(), member.second->end());
++      body.push_back(0x0f);  // return the body's result
++    }
++    body.push_back(0x0b);
+   }
+-  body.push_back(0x0b);
+ 
+-  const std::vector<u8> bytes = WrapWasmBlockModule(body);
++  const std::vector<u8> bytes = WrapWasmFunctions(bodies);
+   const int handle = CompileWasmCachedInterpreterBlockForTest(bytes, false);
+   if (handle <= 0)
+   {
+@@ -12295,14 +12351,18 @@ void CachedInterpreter::MaybeBuildWasmBatch()
+       s_wasm_block_bodies.erase(member.first->handle);
+     return;
+   }
+-  for (u32 i = 0; i < n; ++i)
++  for (u32 f = 0; f < count; ++f)
+   {
+-    WasmBlockOperands* const operands = members[i].first;
+-    s_wasm_block_bodies.erase(operands->handle);
+-    operands->batch_slot = i;
+-    operands->handle = handle;
+-    if (slot_argument)
+-      operands->UseSlotArgument();
++    u32 slot = 0;
++    for (const auto& member : batch(f))
++    {
++      WasmBlockOperands* const operands = member.first;
++      s_wasm_block_bodies.erase(operands->handle);
++      operands->batch_slot = slot++;
++      operands->handle = handle + static_cast<int>(f);
++      if (slot_argument)
++        operands->UseSlotArgument();
++    }
+   }
+   const u32 batches = s_wasm_batch_count.fetch_add(1, std::memory_order_relaxed) + 1;
+   const u32 blocks = s_wasm_batched_block_count.fetch_add(n, std::memory_order_relaxed) + n;

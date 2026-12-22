@@ -40,15 +40,15 @@ export const GAME_PROFILES = {
   GSAE01: { renderer: "software", why: "79% vs 30% game speed; hardware is 2.6x slower" },
   GAFE01: { renderer: "software", why: "renders black on both paths (issue #11); stay on the shipping path" },
 
-  // Wii. These were briefly defaulted to hardware on a 50-vs-9 fps win with the
-  // menus checked by eye. That was wrong twice over. The rendering half of it
-  // is now fixed: the scissored ClearRect (0055) and its independent alpha mask
-  // (0060) put the world back, and on the deterministic race state the hardware
-  // path renders course, kart, signage and HUD pixel-for-pixel against the
-  // software reference at a matched emulated frame. What is left is speed --
-  // hardware averages ~44% against software's ~100% on that same state -- so
-  // software stays the default on performance, not on correctness.
-  RMCE01: { renderer: "software", why: "44% vs ~100% game speed; hardware renders correctly but is slower" },
+  // Wii. Mario Kart Wii was briefly defaulted to hardware on a 50-vs-9 fps win
+  // with only the menus checked by eye, which was wrong twice over. The
+  // scissored ClearRect (0055) and its independent alpha mask (0060) fixed the
+  // rendering: on the deterministic race state the hardware path matches the
+  // software reference pixel for pixel at a matched emulated frame. The JIT and
+  // dispatch work in 0075-0089 then fixed the speed: the race holds ~60 fps on
+  // the hardware path with the larger-L3 cores. The software path frame-skips
+  // in the race and renders at 640x480.
+  RMCE01: { renderer: "hardware", why: "race ~60 fps on hardware; matches the software reference pixel for pixel" },
   SOUE01: { renderer: "software", why: "hardware unverified in gameplay; no Wii Remote input yet" }
 };
 

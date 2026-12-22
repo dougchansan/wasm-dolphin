@@ -1,6 +1,8 @@
 #define NOMINMAX
 #include "test-platform.h"
 #include <chrono>
+#include <atomic>
+#include <span>
 bool helper_disabled = false, s_ppc_block_profile_enabled = false;
 u32 helper_checks = 0, s_ppc_profile_total_blocks = 0, profile_records = 0;
 constexpr u32 DOLPHIN_WEB_DISABLE_BLOCK_REDISPATCH = 1, PPC_PROFILE_SAMPLE_MASK = 1023;
@@ -9,9 +11,12 @@ constexpr u32 DOLPHIN_WEB_DISABLE_COMPACT_DISPATCH = 2;
 constexpr u32 DOLPHIN_WEB_DISABLE_FUSED_DISPATCH = 1u << 25;
 // Give the new gate its own value here so both arms retain warm Wasm dispatch.
 constexpr u32 DOLPHIN_WEB_DISABLE_FUSED_INTEGER = 4;
+constexpr u32 DOLPHIN_WEB_DISABLE_WASM_BATCH_GROUPS = 8;
+bool groups_disabled = false;
 bool integer_disabled = false;
 bool fused_disabled = false;
 bool DolphinWebHelperDisabled(u32 bit) {
+  if (bit == DOLPHIN_WEB_DISABLE_WASM_BATCH_GROUPS) return groups_disabled;
   if (bit == DOLPHIN_WEB_DISABLE_FUSED_INTEGER) return integer_disabled;
   if (bit == DOLPHIN_WEB_DISABLE_FUSED_DISPATCH) return fused_disabled;
   if (bit != DOLPHIN_WEB_DISABLE_BLOCK_REDISPATCH) return false;
@@ -32,6 +37,24 @@ s32 CachedInterpreter::FastInteger(PowerPC::PowerPCState& state, const FastInstr
   return state.Exceptions & EXCEPTION_DSI ? 0 : sizeof(AnyCallback) + sizeof(op);
 }
 /* INTEGER */
+constexpr u32 DOLPHIN_WEB_DISABLE_WASM_BATCH = 16, DOLPHIN_WEB_DISABLE_WASM_SLOT_ARGUMENT = 32;
+constexpr u32 DOLPHIN_WEB_DISABLE_WASM_FP_STATE_LOCALS = 64, DOLPHIN_WEB_DISABLE_WASM_BRANCH_HINTS = 128;
+constexpr u32 DOLPHIN_WEB_DISABLE_WASM_STRUCTURAL_HINTS = 256, WASM_FP_STATE_SLOTS = 10;
+constexpr u32 WASM_IMPORT_FAST_MELEE_SERVICE_POLL_CALL_INDEX = 18;
+constexpr u32 WASM_BATCH_MAX = 64, WASM_BATCH_MIN = 16, WASM_BATCH_MAX_WAIT_SLICES = 2000;
+u32 s_wasm_batch_wait_slices = 0;
+std::atomic<u32> s_wasm_batch_count{}, s_wasm_batched_block_count{}, s_wasm_batch_fail_count{};
+int DolphinWeb_GroupWasmBatches() { return 1; }
+std::vector<u8> module_bytes;
+int CompileWasmCachedInterpreterBlockForTest(const std::vector<u8>& bytes, bool cacheable) {
+  require(!cacheable, "transient batches must bypass persistent storage");
+  module_bytes = bytes;
+  return 1000;
+}
+#define DOLPHIN_WASM_MEMORY_PAGES 64
+#define EM_ASM(...) ((void)0)
+/* BATCH */
+#undef EM_ASM
 #define __EMSCRIPTEN__ 1
 /* EXECUTION */
 #undef __EMSCRIPTEN__
@@ -288,6 +311,43 @@ int main()
     require(L::active_context == nullptr, "FPU early path closes context");
   });
   group("generic and direct-WASM callback dispatch both publish only normal terminal completion", [] {
+    for (bool disabled : {false, true}) for (u32 count : {17u, 35u, 49u, 64u}) {
+      GateFixture f;
+      groups_disabled = disabled;
+      module_bytes.clear();
+      alignas(16) std::array<u8, 8192> code{};
+      using Op = CachedInterpreter::WasmBlockOperands;
+      std::vector<Op*> records;
+      f.emitter.SetCodePtr(code.data(), code.data() + code.size());
+      for (u32 i = 0; i < count; ++i) {
+        auto* raw = f.emitter.GetWritableCodePtr() + sizeof(CachedInterpreter::AnyCallback);
+        const int h = static_cast<int>(i + 1);
+        f.emitter.Write(CachedInterpreter::RunWasmBlock, Op{h, 0x2000, 7, 3, 2, 1});
+        records.push_back(reinterpret_cast<Op*>(raw));
+        s_wasm_block_bodies[h] = {0x41, static_cast<u8>(i)};
+        s_wasm_batch_pending.emplace_back(raw, h);
+      }
+      f.emitter.MaybeBuildWasmBatch();
+      if (!disabled && count < 64) {
+        require(module_bytes.empty(), "hold a partial module until timeout");
+        s_wasm_batch_wait_slices = WASM_BATCH_MAX_WAIT_SLICES - 1;
+        f.emitter.MaybeBuildWasmBatch();
+      }
+      const u8 functions = disabled ? 1 : static_cast<u8>(count / 16);
+      std::vector<u8> section{7, static_cast<u8>(5 * functions), functions, 1, 'f', 0, 19};
+      for (u8 j = 1; j < functions; ++j)
+        section.insert(section.end(), {2, 'f', static_cast<u8>('0' + j), 0, static_cast<u8>(19 + j)});
+      require(std::search(module_bytes.begin(), module_bytes.end(), section.begin(), section.end()) !=
+              module_bytes.end(), "numbered exports follow helper imports");
+      for (u32 i = 0; i < count; ++i) {
+        const u32 j = ((i + 1) * functions - 1) / count;
+        require(records[i]->handle == 1000 + static_cast<int>(j) &&
+                records[i]->Argument(99) == static_cast<int>(i - j * count / functions),
+                "consecutive handles and local slots");
+      }
+      require(s_wasm_block_bodies.empty() && s_wasm_batch_pending.empty(), "promotion consumes inputs");
+    }
+    groups_disabled = false;
     enum class Exit { Normal, Halt, Invalidate, Features, Stop };
     for (bool slot : {false, true}) for (bool disabled : {false, true})
     for (Exit exit : {Exit::Normal, Exit::Halt, Exit::Invalidate,
