@@ -25,7 +25,7 @@
       "commit": "01e0577914a75a2569c846778c2f93aa8e6feddd"
     }
   },
-  "patchSeriesSha256": "9297d0e26c68e8d62191367b123445f80f7d9511db4c2b32c11ae5b1540ecbb5",
+  "patchSeriesSha256": "6a5d85acaddeb242bd4cb10cd44ee4ac0ee76759f21f1cf4528733fa79a9d7d1",
   "patches": [
     {
       "order": 1,
@@ -701,6 +701,14 @@
     },
     {
       "order": 85,
+      "cwd": ".",
+      "hashMode": "lf-normalized",
+      "path": "patches/dolphin-wasm/snapshot/0088-jit-batch-slot-argument.patch",
+      "size": 7764,
+      "sha256": "cfb30b4840b259270dde90c76fed9132b2f7ead8fb4cc2bad951a2002af9b033"
+    },
+    {
+      "order": 86,
       "cwd": "Externals/SFML/SFML",
       "hashMode": "lf-normalized",
       "path": "patches/dolphin-wasm/submodules/0001-sfml-emscripten-config.patch",
@@ -708,7 +716,7 @@
       "sha256": "f82197a21fe982ad83f6ee7bbf5a03839b1cebd4d64da3eab11263842bf61d89"
     },
     {
-      "order": 86,
+      "order": 87,
       "cwd": "Externals/xxhash/xxHash",
       "hashMode": "lf-normalized",
       "path": "patches/dolphin-wasm/submodules/0002-xxhash-wasm-simd-scalar.patch",

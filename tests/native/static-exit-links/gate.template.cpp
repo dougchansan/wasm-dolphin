@@ -289,17 +289,23 @@ int main()
   });
   group("generic and direct-WASM callback dispatch both publish only normal terminal completion", [] {
     enum class Exit { Normal, Halt, Invalidate, Features, Stop };
-    for (bool disabled : {false, true}) for (Exit exit : {Exit::Normal, Exit::Halt, Exit::Invalidate,
-                                                         Exit::Features, Exit::Stop}) {
+    for (bool slot : {false, true}) for (bool disabled : {false, true})
+    for (Exit exit : {Exit::Normal, Exit::Halt, Exit::Invalidate,
+                      Exit::Features, Exit::Stop}) {
       GateFixture f(true, true);
       fused_disabled = disabled;
       auto* op = reinterpret_cast<CachedInterpreter::WasmBlockOperands*>(
           f.source->normalEntry + sizeof(CachedInterpreter::AnyCallback));
       op->hits = WASM_BATCH_HIT_THRESHOLD;
       op->batch_slot = 9;
+      if (slot) op->UseSlotArgument();
+      const u32 initial = op->hits;
+      require(op->Argument(42) == (slot ? 9 : 42), "slot versus state argument");
+      s_wasm_batch_slot = 77;
       const u32 runs = s_wasm_block_run_count;
       wasm_call = [&](s32 handle, PowerPC::PowerPCState& state) {
-        require(handle == 1 && s_wasm_batch_slot == 9, "warm block uses its selected slot");
+        require(handle == 1 && s_wasm_batch_slot == (slot && !disabled ? 77u : 9u),
+                "only packed fused calls skip the global slot");
         require(L::active_context && (L::active_context->epoch != 0) == disabled,
                 "only the original path begins a TLS block on first entry");
         if (exit == Exit::Invalidate) f.cache.AdvanceStaticLinkEpoch();
@@ -310,7 +316,7 @@ int main()
       };
       f.emitter.ExecuteOneBlock();
       fused_disabled = false;
-      require(s_wasm_block_run_count == runs + 1 && op->hits == WASM_BATCH_HIT_THRESHOLD,
+      require(s_wasm_block_run_count == runs + 1 && op->hits == initial,
               "one warm invocation without another tier-up");
       const bool stop = exit == Exit::Stop || exit == Exit::Features;
       require(f.cache.dispatch_calls == (exit == Exit::Normal || exit == Exit::Stop ? 1u : 2u),
@@ -318,7 +324,26 @@ int main()
       require(f.emitter.jit_calls == (exit == Exit::Features ? 1u : 0u), "warm feature miss");
       require(f.emitter.m_ppc_state.downcount == (stop ? 93 : exit == Exit::Halt ? 0 : -7),
               "warm accounting");
+      if (exit != Exit::Halt)
+        require(!f.emitter.m_ppc_state.effects.empty() &&
+                f.emitter.m_ppc_state.effects.front() == "perf:7:3:2", "warm perf counters");
       require(L::active_context == nullptr, "warm loop restores TLS");
+    }
+    for (bool full : {false, true}) {
+      GateFixture f(true, true);
+      auto* op = reinterpret_cast<CachedInterpreter::WasmBlockOperands*>(
+          f.source->normalEntry + sizeof(CachedInterpreter::AnyCallback));
+      op->end_block = full;
+      op->batch_slot = 63;
+      if (full) op->num_fp_inst = 256;
+      op->UseSlotArgument();
+      require(op->hits == CachedInterpreter::WasmBlockOperands::SLOT_ONLY &&
+              op->Argument(42) == 63, "prefix or wide counts require unpacked slot entry");
+      if (full) {
+        f.emitter.ExecuteOneBlock();
+        const auto& effects = f.emitter.m_ppc_state.effects;
+        require(!effects.empty() && effects.front() == "perf:7:3:256", "wide counts preserved");
+      }
     }
     for (bool direct : {false, true}) for (bool halted : {false, true}) {
       GateFixture f(true, true); f.emitter.native_direct_wasm = direct;
