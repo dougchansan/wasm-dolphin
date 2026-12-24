@@ -23,6 +23,10 @@ source = source.replace('  void Clear();\n', '''  void Clear();
   unsigned dispatch_calls = 0;
   const u8* Dispatch() { ++dispatch_calls; return dispatch_for_test(); }
 ''', 1)
+source = source.replace('  static void ResetWasmBatches() { ++reset_wasm_batches_calls; }',
+                        """  struct WasmTemplatePool;
+  std::unique_ptr<WasmTemplatePool> m_wasm_templates;
+  void ResetWasmBatches(bool clear_templates = true);""", 1)
 source = source.replace('  bool debug = false,', '''  PowerPC::PowerPCState m_ppc_state;
   Machine m_system;
   unsigned jit_calls = 0; u32 jit_pc = 0;
@@ -34,7 +38,11 @@ source = source.replace('  bool debug = false,', '''  PowerPC::PowerPCState m_pp
   struct IntSequenceOperands;
   static s32 FastInteger(PowerPC::PowerPCState&, const FastInstructionOperands&);
   static s32 FastIntSequence(PowerPC::PowerPCState&, const IntSequenceOperands&);
-  static void ApplyIntSequence(PowerPC::PowerPCState&, const IntSequenceOperands&);
+  struct { u32 m_num_instructions = 3; bool m_broken = false; } code_block;
+  struct { bool memcheck = false; } jo;
+  static constexpr u32 D_FORM_OPCODE_OFFSET = 16;
+  bool TryWriteIntSequence(u32);
+  static bool ApplyIntSequence(PowerPC::PowerPCState&, const IntSequenceOperands&);
   bool debug = false,''', 1)
 source = source.replace('void UpdatePerformanceMonitorIfNeeded(', 'std::function<void()> perf_callback;\nvoid UpdatePerformanceMonitorIfNeeded(', 1)
 source = source.replace('std::to_string(fp)); }', 'std::to_string(fp)); if (perf_callback) perf_callback(); }', 1)
@@ -63,13 +71,30 @@ step = function(candidate, 'void CachedInterpreter::SingleStep()')
 extra = (OWN / 'gate.template.cpp').read_text(encoding='utf8')
 # Build actual transient modules. Stub only installation and the host configuration.
 batch = candidate[candidate.index('void EmitU32Leb('):candidate.index('struct WasmStateLayout\n')]
-for marker in ('bool FindColdElseIfs(', 'std::vector<u8> WrapWasmFunctions(',
+batch += '\n' + utilities['structure'](candidate, 'struct WasmBodyTemplate\n')
+batch += '\n' + utilities['structure'](candidate, 'struct CachedInterpreter::WasmTemplatePool\n')
+for marker in ('bool ScanWasmBody(', 'std::vector<u8> WrapWasmFunctions(',
+               'void CachedInterpreter::ResetWasmBatches(',
                'void EmitLocalGet(', 'void EmitLocalSet(', 'void EmitI32Const(',
                'void CachedInterpreter::MaybeBuildWasmBatch('):
     batch += '\n' + function(candidate, marker)
 extra = extra.replace('/* BATCH */', batch)
-extra = extra.replace('/* INTEGER */', function(candidate, 's32 CachedInterpreter::FastIntSequence(') +
-                      '\n' + function(candidate, 'void CachedInterpreter::ApplyIntSequence('))
+fp = utilities['structure'](candidate, 'struct WasmStateLayout\n')
+fp += '\n' + candidate[candidate.index('constexpr u32 WASM_GPR_LOCAL_BASE ='):
+                       candidate.index('// Pushes a nonzero i32 when MSR.FP')]
+for marker in ('inline bool RegCacheGprIndex(', 'void EmitRegCacheReloadMask(',
+               'u32 GprOffset(', 'u32 SprOffset(', 'void EmitStateLoadU32(',
+               'void EmitStateStoreU32Suffix(', 'void EmitGprOrZero(', 'void EmitEffectiveAddress(',
+               'void EmitEffectiveAddress12(', 'void EmitSetEffectiveAddressLocal(',
+               'void EmitRamOffset(', 'bool UseMem2Direct(const WasmStateLayout& layout, u32 size)\n{',
+               'void EmitCheckedFpRamOffset(', 'template <typename Guard, typename Direct, typename Slow>\nvoid EmitFpRamPaths('):
+    fp += '\n' + function(candidate, marker)
+extra = extra.replace('/* FP GUARDS */', fp)
+integer = '\n'.join(function(candidate, marker) for marker in (
+    'static bool ResolveFastRam(', 'template <u32 d_form = 0>\nstatic bool TryFastRamWordLoadStore(',
+    'static bool CheckFastIntegerDSI(', 'bool CachedInterpreter::TryWriteIntSequence(',
+    's32 CachedInterpreter::FastIntSequence(', 'bool CachedInterpreter::ApplyIntSequence('))
+extra = extra.replace('/* INTEGER */', integer)
 extra = extra.replace('/* EXECUTION */', execute + '\n' + step)
 cpp = OWN / 'gates.cpp'; cpp.write_text(source + '\n' + extra, encoding='utf8')
 inputs = {str(path): hashlib.sha256(path.read_bytes()).hexdigest() for path in [SOURCE / 'CachedInterpreter.cpp', SOURCE / 'CachedInterpreterLink.h']}

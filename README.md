@@ -381,6 +381,7 @@ same build with its disable bit on vs off:
 | 0087 | Integer callback blocks use the fused dispatch loop | (shares bit 25; measured with a temporary switch) | -2.9% emulation CPU per frame (median) | 8 of 8 |
 | 0088 | Pooled batches take the member slot as their argument and a constant state base | (shares bit 25; measured with a temporary switch) | -4.2% emulation CPU per frame on the smaller-cache CCD (median) | 6 of 6 |
 | 0089 | Up to four pooled batches share one Wasm module | (shares bit 25; measured with a temporary switch) | -1.2% emulation CPU per frame on the smaller-cache CCD (median) | 16 of 23 |
+| 0090 | Shared batch bodies, eight batches per module, XOR byte swap, integer memory select, folded lwz and float address reuse | (shares bit 25; measured with a temporary switch) | -0.7% emulation CPU per frame on the smaller-cache CCD (median; mean -4.4%) | 14 of 19 |
 | 0080 + 0081 | `DISABLE=0x02000000` with `wgpuclearrect=1` vs default | — | +9.2% | 12 of 12 |
 | 0076 + 0077 | `DISABLE=0x10040000` vs default | — | +8.7% | 8 of 10 |
 

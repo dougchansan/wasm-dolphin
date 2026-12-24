@@ -70,6 +70,14 @@ cache = cache.replace('struct JitBlock\n', prelude + '\nstruct JitBlock\n', 1)
 operands_anchor = 'template <>\nstruct CachedInterpreter::EndBlockOperands<false>'
 cache = cache.replace(operands_anchor, candidate_operands + '\n' + operands_anchor, 1)
 extra = (OWN / 'callback.template.cpp').read_text(encoding='utf8')
+swap_methods = '\n'.join(function(candidate, 'void ' + name + '(') for name in (
+    'EmitU32Leb', 'EmitI32Leb', 'EmitLocalGet', 'EmitI32Const', 'EmitBswap32FromLocal'))
+swap_flags = '\n'.join(line for line in candidate.splitlines() if line.startswith((
+    'constexpr u32 DOLPHIN_WEB_DISABLE_WASM_ROTATE_BSWAP =',
+    'constexpr u32 DOLPHIN_WEB_DISABLE_WASM_XOR_SWAP =')))
+extra = ('namespace SwapTest {\n' + swap_flags +
+         '\nu32 mask; bool DolphinWebHelperDisabled(u32 bit) { return mask & bit; }\n' +
+         swap_methods + '\n}\n' + extra)
 for key, value in {
     'CANDIDATE_METHODS': candidate_methods, 'BASELINE_OPERANDS': original_operands,
     'BASELINE_METHODS': baseline_methods, 'WASM_EMISSION': wasm_emission, 'WASM_DISASSEMBLY': wasm_disasm,

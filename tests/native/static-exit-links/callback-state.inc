@@ -9,7 +9,13 @@ struct PowerPCState {
   std::vector<std::string> effects;
   bool operator==(const PowerPCState&) const = default;
 };
-struct PowerPCManager { PowerPCState* state = nullptr; u32 exception_pc = 0x2000; void CheckExceptions() { if (state) state->pc = state->npc = exception_pc; } };
+struct PowerPCManager {
+  PowerPCState* state = nullptr;
+  u32 exception_pc = 0x2000, fault_pc = 0;
+  void CheckExceptions() {
+    if (state) { fault_pc = state->pc; state->pc = state->npc = exception_pc; }
+  }
+};
 }
 u32& LR(PowerPC::PowerPCState& state) { return state.lr; }
 u32& CTR(PowerPC::PowerPCState& state) { return state.ctr; }
