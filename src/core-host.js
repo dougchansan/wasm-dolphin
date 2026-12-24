@@ -66,6 +66,7 @@ const VISIBLE_SAMPLE_WIDTH = 96;
 const VISIBLE_SAMPLE_HEIGHT = 72;
 const VISIBLE_SAMPLE_INTERVAL_MS = 250;
 const SAFE_JIT_WARMUP_FRAMES = 5000;
+const HARDWARE_JIT_WARMUP_FRAMES = 60;
 
 export class EmulatorHost {
   constructor({ canvas, onFrame = () => {}, onStatus = () => {}, onMode = () => {} }) {
@@ -1207,7 +1208,7 @@ function requestedPpcWasmJitForce() {
   return new URLSearchParams(window.location.search).get("forcejit") === "1";
 }
 
-function requestedPpcWasmJitWarmupFrames(videoBackend) {
+export function requestedPpcWasmJitWarmupFrames(videoBackend) {
   const params = new URLSearchParams(window.location.search);
   const forceJit = params.get("forcejit") === "1";
   const unsafeWarmup = params.get("unsafejitwarmup") === "1";
@@ -1233,7 +1234,12 @@ function requestedPpcWasmJitWarmupFrames(videoBackend) {
     // initial compile burst, combined with §28bp removing the
     // post-engage stall guard, froze the core at boot ("core not
     // advancing" regression). Back to the verified-good 3600.
-    effective = forceJit ? Math.max(minimumWarmup, 700) : Math.max(minimumWarmup, 3600);
+    //
+    // The hardware renderer engages at 60, the value every benchmark and
+    // library sweep runs with. At 3600 the first session of a game ran at half
+    // speed for two minutes, and quitting sooner left no JIT cache for the next.
+    const normal = videoBackend === "WebGPU-Real" ? HARDWARE_JIT_WARMUP_FRAMES : 3600;
+    effective = Math.max(minimumWarmup, forceJit ? Math.min(normal, 700) : normal);
   }
   return effective;
 }
