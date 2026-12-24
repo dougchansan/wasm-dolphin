@@ -80,8 +80,8 @@
     {
       "path": "src/core-host.js",
       "hashMode": "lf-normalized",
-      "size": 65928,
-      "sha256": "305c9d930d119157676f66ec958c4c154e42fbcda7e970488966a926021a22b2"
+      "size": 66299,
+      "sha256": "9b1a444324208c869a293768762e11efc475f9e2ee8bf9ec719545a0b48a22dc"
     },
     {
       "path": "src/diagnostic-log-filter.js",
