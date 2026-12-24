@@ -83,7 +83,11 @@ function openInBrowser(url) {
 
 async function openPinned(url) {
   const result = await openOnLargestL3(url);
-  if (result.pinned) {
+  if (result.core) {
+    console.log(`Opened Chrome, reserving the core of CPU ${result.core.cpu} for the emulation thread.`);
+    console.log("Leave this server running while you play; it keeps the core reserved.");
+    console.log(`It uses its own profile: ${result.profile}`);
+  } else if (result.pinned) {
     const megabytes = Math.round(result.cache.bytes / 1024 / 1024);
     console.log(`Opened Chrome on the ${megabytes} MB L3 cores (mask ${result.cache.mask}).`);
     console.log(`It uses its own profile: ${result.profile}`);

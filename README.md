@@ -55,8 +55,15 @@ PORT=9000 npm start  # pick the port (default 8080; it steps up if taken)
 large cache ([why it matters](#benchmark-mario-kart-wii-live-race-on-videowgpu)).
 It opens a separate Chrome profile, because a Chrome that is already running
 would take over the launch and ignore the pinning. Settings, saves, and the JIT
-cache start empty there and are kept between launches. On any other machine it
-opens your default browser normally.
+cache start empty there and are kept between launches.
+
+On other Windows CPUs with at least six cores sharing an L3 cache, the same
+command reserves the fastest of those cores for the emulation thread and keeps
+Chrome's other threads off it. Leave the server running while you play, because
+it keeps the core reserved. Setting `PLAY_CPU_MASK` to a CPU mask such as
+`0xffff0000` limits Chrome to those CPUs and reserves a core among them, even if
+another group has a larger cache; the mask must cover at least six cores that
+share an L3 cache. On any other machine it opens your default browser normally.
 
 <details>
 <summary>No git? Download the ZIP instead</summary>
@@ -361,6 +368,20 @@ the same core measured on 2026-12-12 with other programs running:
 These runs reuse a warm JIT cache; from a cold cache the race took
 about 10 s in one run and 65 s in another to get close to full speed. Shortly
 after a reboot it also reached full speed without pinning.
+
+Reserving a core for the emulation thread, measured on 2026-12-23 and 24 with a
+warm JIT cache (last 30 s of a 70 s headless run, other programs running, runs
+interleaved within each group):
+
+| Chrome runs on | Median fps | Range |
+|---|---:|---:|
+| Smaller-cache CCD, no reserved core | 59.1 | 56.5–59.2 (5 runs) |
+| Smaller-cache CCD, reserved core | 59.6 | 59.0–60.0 (5 runs) |
+| Smaller-cache CCD, reserved core (second group) | 59.7 | 59.1–60.0 (4 runs) |
+| V-Cache CCD (second group) | 59.6 | 59.6–60.1 (4 runs) |
+
+The smaller-cache CCD has little to spare: its busiest scene (frames 2850–3260)
+still ran at 57–61 fps, against 60–61 on the V-Cache CCD.
 
 The latest CPU-thread fast paths, each measured on the smaller-cache CCD as the
 same build with its disable bit on vs off:
