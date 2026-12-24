@@ -2,13 +2,15 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 // Open Chrome on the cores that share the largest L3 cache. On Ryzen CPUs with
-// 3D V-Cache on only one CCD, the emulator is far slower on the other CCD.
+// 3D V-Cache on only one CCD, the emulator is far slower on the other CCD. On
+// other CPUs, give the emulation thread a physical core of its own instead.
 
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { win32 } from "node:path";
 
-import { launchWithWindowsCpuAffinity } from "./windows-process-affinity.mjs";
+import { keepPrivateCore, parseCpuSets, readCpuSets, selectPrivateCore } from "./private-core.mjs";
+import { launchWithWindowsCpuAffinity, parseWindowsCpuAffinityMask } from "./windows-process-affinity.mjs";
 
 // Prints one "<bytes> <hex mask> <processor group>" line per L3 cache.
 // Field offsets are those of SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX with a
@@ -51,19 +53,27 @@ export function findChrome(env = process.env, exists = existsSync) {
     .find((path) => exists(path)) ?? null;
 }
 
-// Returns { pinned: true, cache, profile } or { pinned: false, reason }.
+// Returns { pinned: true, profile } plus the cache or private core it used, or
+// { pinned: false, reason }. PLAY_CPU_MASK limits Chrome to those CPUs and always
+// uses a private core.
 export async function openOnLargestL3(url, {
   platform = process.platform,
   env = process.env,
   readCaches = readL3Caches,
+  readCpus = readCpuSets,
+  keepCore = keepPrivateCore,
   locateChrome = findChrome,
   launch = launchWithWindowsCpuAffinity,
   start = startDetached,
 } = {}) {
   if (platform !== "win32") return { pinned: false, reason: "core pinning only works on Windows" };
   try {
-    const cache = selectLargestL3(parseL3Caches(await readCaches()));
-    if (!cache) return { pinned: false, reason: "this CPU has no core group with a larger L3 cache" };
+    const forced = parseWindowsCpuAffinityMask(env.PLAY_CPU_MASK, platform).requestedMask;
+    const cache = forced ? null : selectLargestL3(parseL3Caches(await readCaches()));
+    const core = cache ? null : selectPrivateCore(parseCpuSets(await readCpus()), forced);
+    if (!cache && !core) {
+      return { pinned: false, reason: "this CPU has no larger L3 cache and too few cores to reserve one" };
+    }
     const chrome = locateChrome(env);
     if (!chrome) return { pinned: false, reason: "Google Chrome was not found" };
     if (!env.LOCALAPPDATA) return { pinned: false, reason: "LOCALAPPDATA is not set" };
@@ -79,9 +89,17 @@ export async function openOnLargestL3(url, {
         "--no-default-browser-check",
         url,
       ]),
-      { enabled: true, requestedMask: cache.mask.toLowerCase() }
+      {
+        enabled: true,
+        requestedMask: cache ? cache.mask.toLowerCase() : `0x${BigInt(core.poolMask).toString(16)}`,
+      }
     );
-    return { pinned: true, cache, profile };
+    if (cache) return { pinned: true, cache, profile };
+    // Runs for as long as Chrome does; losing it only loses the reserved core.
+    const done = Promise.resolve(keepCore(profile, core)).catch((error) => {
+      console.log(`Stopped reserving a CPU core: ${error.message}`);
+    });
+    return { pinned: true, core, profile, done };
   } catch (error) {
     return { pinned: false, reason: error.message };
   }

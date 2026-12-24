@@ -54,9 +54,31 @@ test("a pinned launch uses the cache mask and a separate profile", async () => {
   assert.equal(calls[1].at(-1), "http://127.0.0.1:8080/");
 });
 
+test("without a larger L3 the emulation thread gets a private core", async () => {
+  const cpus = Array.from({ length: 16 }, (_, cpu) => `${cpu} 0 ${cpu & ~1} 0 0 ${cpu >> 1}`).join("\n");
+  for (const [mask, readCaches] of [
+    [undefined, () => "33554432 0xffff 0\n"],
+    ["0xffff", () => assert.fail("a forced mask must skip the cache choice")],
+  ]) {
+    const calls = [];
+    const result = await openOnLargestL3("http://x/", {
+      platform: "win32",
+      env: { ...env, PLAY_CPU_MASK: mask },
+      readCaches,
+      readCpus: () => cpus,
+      keepCore: async (profile, core) => { calls.push([profile, core.cpu]); },
+      locateChrome: () => "chrome.exe",
+      launch: async (start, affinity) => { calls.push(affinity.requestedMask); await start(); },
+      start: async () => {},
+    });
+    assert.equal(result.pinned, true);
+    assert.deepEqual(calls, ["0xffff", [result.profile, 14]]);
+  }
+});
+
 test("every failure falls back instead of throwing", async () => {
   const start = () => assert.fail("must not launch");
-  const base = { platform: "win32", env, readCaches: () => X3D, locateChrome: () => "chrome.exe", start };
+  const base = { platform: "win32", env, readCaches: () => X3D, readCpus: () => "", locateChrome: () => "chrome.exe", start };
   for (const override of [
     { platform: "linux" },
     { readCaches: () => "" },
