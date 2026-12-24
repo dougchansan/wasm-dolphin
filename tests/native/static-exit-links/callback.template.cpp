@@ -109,6 +109,17 @@ int main()
       if (halted || !ending) require(result.decision == L::Decision::NoCompletion, "halt/prefix cannot publish at matching PC");
       else require(result.entry == (linked ? code : nullptr), "normal WASM termination publishes");
     }
+    for (u32 mask : {0u, 1u << 25, 1u << 29}) {
+      SwapTest::mask = mask;
+      std::vector<u8> code;
+      SwapTest::EmitBswap32FromLocal(code, 2);
+      const u8 rotate[]{0x20, 2, 0x41, 8, 0x78};
+      const u8 blend[]{0x78, 0x73};
+      require((std::search(code.begin(), code.end(), rotate, rotate + 5) != code.end()) ==
+                  (mask != (1u << 29)), "bit 29 still selects shifts");
+      require((std::search(code.begin(), code.end(), blend, blend + 2) != code.end()) ==
+                  (mask == 0), "bit 25 restores the two-mask swap");
+    }
     for (bool cached : {false, true}) {
       Fixture f; auto& block = f.cache.Add(0x1000, 2, f.storage.data(), f.storage.data() + 512);
       f.emitter.js.curBlock = &block; f.emitter.SetCodePtr(block.normalEntry, block.near_end);

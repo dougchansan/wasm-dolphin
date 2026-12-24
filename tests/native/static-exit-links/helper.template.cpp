@@ -5,9 +5,20 @@ constexpr u32 EXCEPTION_EXTERNAL_INT = 2, EXCEPTION_PERFORMANCE_MONITOR = 4, EXC
 /* CONSTANTS */
 /* COUNTERS */
 struct Settings { bool verified = true, fail_status = false, fail_second = false; u32 status = 0, reads = 0; } settings;
+constexpr u32 EXCEPTION_DSI = 16;
 namespace Core {
 struct System {
-  struct Memory { std::array<u8, 2048> ram{}; u8* GetRAM() { return ram.data(); } u32 GetRamSizeReal() { return ram.size(); } } memory;
+  struct Memory {
+    std::array<u8, 2048> ram{}, exram{};
+    u8* GetRAM() { return ram.data(); } u32 GetRamSizeReal() { return ram.size(); }
+    u8* GetEXRAM() { return exram.data(); } u32 GetExRamSizeReal() { return exram.size(); }
+  } memory;
+  struct MMU {
+    PowerPC::PowerPCState* state = nullptr;
+    template<class T> T Read(u32) { state->Exceptions |= EXCEPTION_DSI; return 0; }
+    template<class T> void Write(T, u32) { throw std::runtime_error("unexpected store"); }
+  } mmu;
+  MMU& GetMMU() { return mmu; }
   Memory& GetMemory() { return memory; }
   static System& GetInstance() { static System system; return system; }
 };

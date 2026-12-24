@@ -35,14 +35,93 @@ const python = pythonCandidates.find((candidate) => {
   return probe.status === 0 && /^Python 3\./.test((probe.stdout + probe.stderr).trim());
 });
 const nativeSkip = !existsSync(join(sourceDirectory, "CachedInterpreter.cpp"))
-  ? "patched Dolphin vendor sources are unavailable; 52 native groups were not run"
+  ? "patched Dolphin vendor sources are unavailable; 55 native groups were not run"
   : compilerProbe.status !== 0
-    ? "native clang++/CXX toolchain is unavailable; 52 native groups were not run"
+    ? "native clang++/CXX toolchain is unavailable; 55 native groups were not run"
     : !python
-      ? "existing Python 3/emsdk runtime is unavailable; 52 native groups were not run"
+      ? "existing Python 3/emsdk runtime is unavailable; 55 native groups were not run"
       : false;
 
-test("actual promoted static-exit links preserve native behavior across all 52 groups", {
+test("bit 25 gates 0080-0090 together and both sequence exits honor faults", {
+  skip: !existsSync(join(sourceDirectory, "CachedInterpreter.cpp")),
+}, async () => {
+  const cpp = (await readFile(join(sourceDirectory, "CachedInterpreter.cpp"), "utf8")).replaceAll("\r\n", "\n");
+  const flags = [...cpp.matchAll(/^constexpr u32 DOLPHIN_WEB_DISABLE_(\w+)\s*=\s*1u << 25;/gm)].map((m) => m[1]);
+  const added = [
+    "LARGE_BATCH_GROUPS", "LWZ_SEQUENCES", "WASM_BODY_SHARING", "WASM_FP_ADDRESS_REUSE",
+    "WASM_INT_MEM_SELECT", "WASM_XOR_SWAP",
+  ];
+  assert.deepEqual(flags.sort(), [
+    "COMPACT_DISPATCH", "EARLY_BATCH", "FUSED_DISPATCH", "FUSED_INTEGER", "INT_DFORM", "INT_SEQUENCES",
+    "WASM_BATCH_GROUPS", "WASM_COMPACT_CR", "WASM_FP_MEM_SELECT", "WASM_SLOT_ARGUMENT", ...added,
+  ].sort());
+  for (const name of added) assert.ok(cpp.includes('DolphinWebHelperDisabled(DOLPHIN_WEB_DISABLE_' + name + ')'), name);
+  assert.match(cpp, /if \(ApplyIntSequence\(ppc_state, seq\)\)\s+end = &seq\.end;/);
+  assert.match(cpp, /if \(!ApplyIntSequence\(ppc_state, seq\)\)\s+return 0;\s+return EndBlock<false>/);
+});
+
+test("integer RAM selection keeps the six helper imports and the guarded slow exits", {
+  skip: !existsSync(join(sourceDirectory, "CachedInterpreter.cpp")),
+}, async () => {
+  const cpp = (await readFile(join(sourceDirectory, "CachedInterpreter.cpp"), "utf8")).replaceAll("\r\n", "\n");
+  const ram = cpp.slice(cpp.indexOf("bool TryEmitSharedIntRam("), cpp.indexOf("void EmitReadU32MaybeDirect("));
+  assert.match(ram, /!UseMem2Direct\(layout, size\) \|\| layout\.ram_size_real < size \|\|\s+layout\.exram_base < layout\.ram_base/);
+  assert.match(ram, /EmitMem2Offset\(body\);\s+EmitI32Const\(body, layout\.exram_size_real - size\);/);
+  assert.match(ram, /EmitIntStoreSlowPath\(body, layout, size, import_index\);\s+else\s+EmitReadSlowCall\(body, import_index\);/);
+  for (const [i, width] of [32, 8, 16].entries()) {
+    for (const [store, op] of ["Read", "Write"].entries()) {
+      const start = cpp.indexOf('void Emit' + op + 'U' + width + 'MaybeDirect(');
+      const body = cpp.slice(start, cpp.indexOf("\n}", start));
+      const args = 'sizeof(u' + width + '), ' + Boolean(store) + ', ' + (2 * i + store);
+      assert.ok(body.includes('TryEmitSharedIntRam(body, layout, ' + args + ')'), op + width);
+    }
+  }
+});
+
+test("bit 25 gates FP address reuse and the slow arm reconstructs the guest EA", {
+  skip: !existsSync(join(sourceDirectory, "CachedInterpreter.cpp")),
+}, async () => {
+  const cpp = (await readFile(join(sourceDirectory, "CachedInterpreter.cpp"), "utf8")).replaceAll("\r\n", "\n");
+  assert.match(cpp, /constexpr u32 DOLPHIN_WEB_DISABLE_WASM_FP_ADDRESS_REUSE = 1u << 25;/);
+  assert.match(cpp, /s_gpr_rc\.active && s_fp_state_locals\.active && layout\.exram_size_real <= 0x08000000/);
+  assert.match(cpp, /!DolphinWebHelperDisabled\(DOLPHIN_WEB_DISABLE_WASM_FP_ADDRESS_REUSE\)\)\s+s_fp_state_locals\.addresses\.Plan/);
+  const paths = cpp.slice(cpp.indexOf("void EmitFpRamPaths("), cpp.indexOf("void EmitAlignedFloatFastPathCondition("));
+  assert.match(paths, /if \(!reuse\)\s+emit_ea\(\);/);
+  assert.match(paths, /layout.ram_size_real - bytes[\s\S]+layout.exram_size_real - bytes[\s\S]+if \(reuse\)\s+emit_ea\(\);\s+slow\(\);/);
+});
+
+function checkFpGuards(bytes) {
+  const module = new WebAssembly.Module(Uint8Array.from(bytes));
+  const memory = new WebAssembly.Memory({ initial: 64, maximum: 64, shared: true });
+  const env = { memory };
+  for (const { kind, name } of WebAssembly.Module.imports(module)) {
+    if (kind === "function") env[name] = () => assert.fail(name);
+  }
+  const funcs = new WebAssembly.Instance(module, { env }).exports;
+  assert.equal(Object.keys(funcs).length, 24);
+  for (let i = 0; i < 24; i += 2) {
+    const before = funcs[i === 0 ? "f" : "f" + i];
+    const after = funcs["f" + (i + 1)];
+    for (const edge of [0, 0x1800000, 0x10000000, 0x14000000, 0x20000000, 0x40000000]) {
+      for (const delta of [-32768, -8, -4, -1, 0, 1, 4, 32768]) {
+        const ea = (0x80000000 + edge + delta) >>> 0;
+        const address = (ea + [4, -32768, 0, -2048][Math.floor(i / 6)]) >>> 0;
+        const offset = address & 0x3fffffff;
+        const width = i >= 12 && i < 18 ? 8 : 4;
+        let expected = address;
+        if (i % 6 === 0 && (i >= 12 || !(address & 3))) {
+          if (offset <= 0x1800000 - width) expected = 0x4000000 + offset;
+          else if (offset >= 0x10000000 && offset <= 0x14000000 - width)
+            expected = 0x8000000 + offset - 0x10000000;
+        }
+        assert.equal(before(ea) >>> 0, expected);
+        assert.equal(after(ea) >>> 0, expected, "probe " + i + " base " + ea.toString(16));
+      }
+    }
+  }
+}
+
+test("actual promoted static-exit links preserve native behavior across all 55 groups", {
   skip: nativeSkip,
   timeout: 600000,
 }, async (t) => {
@@ -58,7 +137,9 @@ test("actual promoted static-exit links preserve native behavior across all 52 g
     assert.equal(run.status, 0, [run.error?.message, run.stderr, run.stdout].filter(Boolean).join("\n"));
     const result = JSON.parse(await readFile(join(work, "result.json"), "utf8"));
     assert.equal(result.source, sourceDirectory);
-    assert.equal(result.passingGroups, 52);
+    assert.equal(result.passingGroups, 55);
+    const gates = JSON.parse(await readFile(join(work, "gates-result.json"), "utf8"));
+    checkFpGuards(gates.results.fpModule);
     assert.equal(result.referenceMode, "explicit macro-0 view of actual promoted vendor source");
     assert.notEqual(result.referenceViewSha256, result.candidateViewSha256,
       "original/candidate differential must not compare the enabled source against itself");

@@ -44,6 +44,7 @@
     "failed specialized helper emission publishes no link records"
   ],
   "gates": [
+    "FP address reuse preserves guard dependencies and bank checks",
     "consecutive early FPU and WASM halts cannot reuse the preceding completed descriptor",
     "each chained BeginBlock captures fresh epoch and feature key with stable TLS identity",
     "nested lean execution restores parent TLS before child miss or profiler callbacks",
@@ -55,6 +56,8 @@
     "actual miss path closes source scope before Jit",
     "source and target invalidation during actual terminal accounting cannot consume stale cells",
     "actual callback loop stops at early FPU failure without borrowing later terminal",
+    "folded lwz preserves dependencies and fault PCs in both dispatch paths",
+    "body sharing preserves literals and callback identity across promotion and reset",
     "generic and direct-WASM callback dispatch both publish only normal terminal completion"
   ],
   "stats": [

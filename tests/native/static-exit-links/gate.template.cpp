@@ -12,10 +12,19 @@ constexpr u32 DOLPHIN_WEB_DISABLE_FUSED_DISPATCH = 1u << 25;
 // Give the new gate its own value here so both arms retain warm Wasm dispatch.
 constexpr u32 DOLPHIN_WEB_DISABLE_FUSED_INTEGER = 4;
 constexpr u32 DOLPHIN_WEB_DISABLE_WASM_BATCH_GROUPS = 8;
-bool groups_disabled = false;
+constexpr u32 DOLPHIN_WEB_DISABLE_WASM_BODY_SHARING = 512;
+constexpr u32 DOLPHIN_WEB_DISABLE_LARGE_BATCH_GROUPS = 1024;
+constexpr u32 DOLPHIN_WEB_DISABLE_INT_SEQUENCES = 2048, DOLPHIN_WEB_DISABLE_LWZ_SEQUENCES = 4096;
+constexpr u32 DOLPHIN_WEB_DISABLE_WASM_MEM2_DIRECT = 8192;
+constexpr u32 BO_BRANCH_IF_TRUE = 8, BO_DONT_CHECK_CONDITION = 16;
+bool sharing_disabled = false, fail_install = false, lwz_disabled = false;
+bool groups_disabled = false, large_groups_disabled = false;
 bool integer_disabled = false;
 bool fused_disabled = false;
 bool DolphinWebHelperDisabled(u32 bit) {
+  if (bit == DOLPHIN_WEB_DISABLE_LWZ_SEQUENCES) return lwz_disabled;
+  if (bit == DOLPHIN_WEB_DISABLE_WASM_BODY_SHARING) return sharing_disabled;
+  if (bit == DOLPHIN_WEB_DISABLE_LARGE_BATCH_GROUPS) return large_groups_disabled;
   if (bit == DOLPHIN_WEB_DISABLE_WASM_BATCH_GROUPS) return groups_disabled;
   if (bit == DOLPHIN_WEB_DISABLE_FUSED_INTEGER) return integer_disabled;
   if (bit == DOLPHIN_WEB_DISABLE_FUSED_DISPATCH) return fused_disabled;
@@ -26,8 +35,7 @@ void ApplyRequestedWasmPolicy(CachedInterpreter&) {}
 const L::Context* expected_context_at_profile = nullptr;
 void RecordPpcBlockProfile(u32, u32) { require(L::active_context == expected_context_at_profile, "source context must close before profiler hook"); ++profile_records; }
 u32 ElapsedMicros(std::chrono::steady_clock::time_point, std::chrono::steady_clock::time_point) { return 1; }
-constexpr u32 EXCEPTION_DSI = 16;
-// The fixture has no MMU. Stand in for an integer operation that can stop or
+// Stand in for an ordinary integer operation that can stop or
 // invalidate the source, and use the actual sequence and branch callbacks.
 std::function<void()> integer_hook;
 s32 CachedInterpreter::FastInteger(PowerPC::PowerPCState& state, const FastInstructionOperands& op)
@@ -44,20 +52,76 @@ constexpr u32 WASM_IMPORT_FAST_MELEE_SERVICE_POLL_CALL_INDEX = 18;
 constexpr u32 WASM_BATCH_MAX = 64, WASM_BATCH_MIN = 16, WASM_BATCH_MAX_WAIT_SLICES = 2000;
 u32 s_wasm_batch_wait_slices = 0;
 std::atomic<u32> s_wasm_batch_count{}, s_wasm_batched_block_count{}, s_wasm_batch_fail_count{};
+constexpr u32 WASM_FP_STATE_LOCAL_BASE = 41, WASM_BATCH_BODY_CAP = 128;
 int DolphinWeb_GroupWasmBatches() { return 1; }
 std::vector<u8> module_bytes;
 int CompileWasmCachedInterpreterBlockForTest(const std::vector<u8>& bytes, bool cacheable) {
   require(!cacheable, "transient batches must bypass persistent storage");
   module_bytes = bytes;
-  return 1000;
+  return fail_install ? -1 : 1000;
 }
 #define DOLPHIN_WASM_MEMORY_PAGES 64
-#define EM_ASM(...) ((void)0)
+#define EM_ASM(code, ...) [](auto...) {}(__VA_ARGS__)
 /* BATCH */
 #undef EM_ASM
 #define __EMSCRIPTEN__ 1
 /* EXECUTION */
 #undef __EMSCRIPTEN__
+
+namespace fp_test
+{
+namespace PPCAnalyst
+{
+struct CodeOp { UGeckoInstruction inst; bool skip = false; std::vector<int> regsOut{}; };
+}
+using BitSet32 = std::initializer_list<int>;
+constexpr u32 SPR_GQR0 = 912, SPR_HID2 = 920;
+constexpr u32 DOLPHIN_WEB_DISABLE_WASM_MEM2_DIRECT = 512;
+constexpr u32 DOLPHIN_WEB_DISABLE_WASM_FP_MEM_SELECT = 1024;
+constexpr u32 DOLPHIN_WEB_DISABLE_WASM_MERGED_FP_GUARDS = 2048;
+u32 s_wasm_emit_state_load_u32_count = 0, s_wasm_emit_state_store_u32_count = 0;
+/* FP GUARDS */
+
+// Return the last direct host address or the unmasked slow EA. Only the
+// actual memory operations are replaced, leaving both bank tests intact.
+std::vector<u8> Probe(u32 first, u32 second, bool optimize, u32 msr)
+{
+  WasmStateLayout layout{};
+  layout.ram_base = 0x4000000;
+  layout.ram_size_real = 0x1800000;
+  layout.exram_base = 0x8000000;
+  layout.exram_size_real = 0x4000000;
+  const PPCAnalyst::CodeOp ops[] = {{first}, {second}};
+  s_gpr_rc = {};
+  s_gpr_rc.active = s_gpr_rc.present[3] = true;
+  s_fp_state_locals = {};
+  s_fp_state_locals.active = true;
+  s_fp_state_locals.msr_offset = layout.msr_offset = 128;
+  auto& cache = s_fp_state_locals.addresses;
+  if (optimize)
+    cache.Plan(ops, s_gpr_rc);
+  std::vector<u8> body{1, 50, 0x7f};
+  EmitLocalGet(body, 0);
+  EmitLocalSet(body, WASM_GPR_LOCAL_BASE + 3);
+  for (u32 slot = 0; slot < WASM_FP_STATE_SLOTS; ++slot)
+  {
+    s_fp_state_locals.valid[slot] = true;
+    EmitI32Const(body, slot == 0 ? msr : slot == 1 ? 0x80000000 : 0);
+    EmitLocalSet(body, WASM_FP_STATE_LOCAL_BASE + slot);
+  }
+  for (const auto& op : ops)
+  {
+    const bool paired = op.inst.OPCD == 56 || op.inst.OPCD == 60;
+    EmitFpRamPaths(body, layout, op.inst, paired, paired && !op.inst.W ? 8 : 4,
+                   [] { require(false, "expected two banks"); },
+                   [&](const auto& ram) { EmitLocalGet(body, ram.ram_address_local); EmitLocalSet(body, 2); },
+                   [&] { EmitLocalGet(body, 1); EmitLocalSet(body, 2); });
+  }
+  EmitLocalGet(body, 2);
+  body.push_back(0x0b);
+  return body;
+}
+}  // namespace fp_test
 
 struct GateFixture : Fixture
 {
@@ -90,6 +154,50 @@ struct GateFixture : Fixture
 
 int main()
 {
+  std::vector<u8> fp_module;
+  group("FP address reuse preserves guard dependencies and bank checks", [&] {
+    using namespace fp_test;
+    constexpr u32 lfs = (48u << 26) | (3u << 16), psq = (56u << 26) | (3u << 16);
+    std::vector<std::vector<u8>> bodies;
+    for (auto [a, b] : {std::pair{lfs, lfs + (4u << 26) + 4}, std::pair{lfs + 0x7ffc, lfs + 0x8000},
+                        std::pair{psq + 0x8000, psq}, std::pair{psq + 0x7ff, psq + 0x8800}})
+    {
+      for (u32 msr : {8192u, 0u, 8193u})
+      {
+        bodies.push_back(Probe(a, b, false, msr));
+        bodies.push_back(Probe(a, b, true, msr));
+        require(bodies.back().size() < bodies[bodies.size() - 2].size(), "expected guard reuse");
+      }
+    }
+    fp_module = WrapWasmFunctions(bodies);
+    for (u32 other : {psq + 0x1000, psq + (4u << 26), lfs})
+      require(Probe(psq, other, true, 8192) == Probe(psq, other, false, 8192), "distinct PSQ predicates");
+    require(Probe(lfs, lfs + 1, true, 8192) == Probe(lfs, lfs + 1, false, 8192), "alignment");
+    WasmFpAddressCache plan;
+    const fp_test::PPCAnalyst::CodeOp changed[] = {{lfs}, {0, false, {3}}, {lfs + 4}};
+    plan.Plan(changed, s_gpr_rc);
+    require(!plan.bases[3].local, "base overwritten between uses");
+    for (bool& present : s_gpr_rc.present)
+      present = true;
+    const fp_test::PPCAnalyst::CodeOp full[] = {{lfs}, {lfs + 4}};
+    plan.Plan(full, s_gpr_rc);
+    require(!plan.bases[3].local, "never overwrite a live GPR local");
+    std::vector<u8> scratch;
+    for (u32 offset : {12u, 128u, SPR_GQR0 * 4, SPR_HID2 * 4})
+    {
+      Probe(psq, psq + 8, true, 8192);
+      auto& base = s_fp_state_locals.addresses.bases[3];
+      require(base.tag && base.local == WASM_GPR_LOCAL_BASE, "borrow unused r0 local");
+      EmitStateStoreU32Suffix(scratch, offset);
+      require(!base.tag, "GPR or guard input write");
+    }
+    Probe(lfs, lfs + 4, true, 8192);
+    EmitRegCacheReloadMask(scratch, {3});
+    require(!s_fp_state_locals.addresses.bases[3].tag, "helper output reload");
+    Probe(lfs, lfs + 4, true, 8192);
+    InvalidateFpStateLocals();
+    require(!s_fp_state_locals.addresses.bases[3].tag, "arbitrary helper");
+  });
   group("consecutive early FPU and WASM halts cannot reuse the preceding completed descriptor", [] {
     for (bool wasm : {false, true}) for (bool direct : {false, true}) {
       GateFixture f;
@@ -310,44 +418,201 @@ int main()
     require(f.cache.dispatch_calls == 2, "coincidentally matching exception PC requires ordinary dispatch");
     require(L::active_context == nullptr, "FPU early path closes context");
   });
-  group("generic and direct-WASM callback dispatch both publish only normal terminal completion", [] {
-    for (bool disabled : {false, true}) for (u32 count : {17u, 35u, 49u, 64u}) {
-      GateFixture f;
-      groups_disabled = disabled;
+  group("folded lwz preserves dependencies and fault PCs in both dispatch paths", [] {
+    for (bool generic : {false, true}) for (bool tagged : {false, true})
+    for (u32 fault : {0u, 1u, 2u, 3u}) {
+      GateFixture f(false);
+      auto& cpu = f.emitter;
+      auto& state = cpu.m_ppc_state;
+      PowerPC::PowerPCManager manager{&state};
+      auto& sys = Core::System::GetInstance();
+      sys.mmu.state = &state;
+      state.gpr[3] = fault == 1 ? 0x800007ff : 0x80000004;
+      const u32 original = state.gpr[3];
+      if (fault == 3) state.Exceptions = EXCEPTION_DSI;
+      state.gpr[4] = 99;
+      state.lr = 0x1234;
+      WriteRamU32BE(sys.memory.ram.data(), 4, fault == 2 ? 0x90000804 : 0x90000008);
+      WriteRamU32BE(sys.memory.exram.data(), 4, 42);
+      auto& block = *f.source;
+      block.linkData.clear();
+      cpu.js.curBlock = &block;
+      cpu.SetCodePtr(block.normalEntry, f.storage.data() + 256);
+      using Op = CachedInterpreter::FastInstructionOperands;
+      const u32 lwz = (tagged ? 48u : 32u) << 26;
+      cpu.Write(CachedInterpreter::FastInteger, Op{manager, 0x1000, lwz | 0x630000});
+      cpu.Write(CachedInterpreter::FastInteger, Op{manager, 0x1004, lwz | 0x83fffc});
+      cpu.Write(CachedInterpreter::FastBranch, Op{manager, 0x1008, 0x48000ff9});
+      lwz_disabled = true;
+      require(!cpu.TryWriteIntSequence(2), "disabled loads stay separate");
+      lwz_disabled = false;
+      require(cpu.TryWriteIntSequence(2) && !cpu.HasWriteFailed(), "fold both loads and bl");
+      block.near_end = cpu.GetWritableCodePtr();
+      f.cache.FinalizeLinkRegistration(block);
+      integer_disabled = generic;
+      cpu.ExecuteOneBlock();
+      integer_disabled = false;
+      sys.mmu.state = nullptr;
+      const u32 expected = !fault ? 0x90000008 : fault == 2 ? 0x90000804 : original;
+      require(state.gpr[3] == expected &&
+              state.gpr[4] == (fault ? 99u : 42u), "stop at first fault and preserve prior writes");
+      require(manager.fault_pc == (!fault ? 0u : fault == 2 ? 0x1004u : 0x1000u) &&
+              state.lr == (fault ? 0x1234u : 0x100cu), "fault PC and link register");
+      require(state.downcount == (fault ? 0 : -7) && state.effects.size() == (fault ? 1u : 2u) &&
+              f.cache.dispatch_calls == (fault ? 2u : 1u), "only normal completion links and charges");
+    }
+  });
+  group("body sharing preserves literals and callback identity across promotion and reset", [] {
+    GateFixture f;
+    using Op = CachedInterpreter::WasmBlockOperands;
+    alignas(16) std::array<u8, 4096> code{};
+    f.emitter.SetCodePtr(code.data(), code.data() + code.size());
+    auto queue = [&](int handle, u32 pc, u32 displacement, bool full) {
+      auto* raw = f.emitter.GetWritableCodePtr() + sizeof(CachedInterpreter::AnyCallback);
+      f.emitter.Write(CachedInterpreter::RunWasmBlock,
+                      Op{handle, pc, 7, 3, 2, full, L::Fallthrough(pc)});
+      auto& body = s_wasm_block_bodies[handle];
+      EmitI32Const(body, pc);
+      EmitI32Const(body, displacement);
+      body.push_back(0x6a);
+      s_wasm_batch_pending.emplace_back(raw, handle);
+      return reinterpret_cast<Op*>(raw);
+    };
+    auto drain = [&] {
       module_bytes.clear();
-      alignas(16) std::array<u8, 8192> code{};
+      s_wasm_batch_wait_slices = WASM_BATCH_MAX_WAIT_SLICES - 1;
+      f.emitter.MaybeBuildWasmBatch();
+      require(s_wasm_batch_pending.empty(), "drain pending promotions");
+    };
+    auto* a = queue(1, 0x80001000, -4u, true);
+    auto* b = queue(2, 0x80002000, 128, false);
+    auto* c = queue(3, 0x80003000, 0, true);
+    s_wasm_block_bodies[3].back() = 0x6b;  // Distinct opcode after two literals.
+    auto* stale = queue(4, 0x80004000, 0, true);
+    stale->handle = 99;
+    drain();
+    auto& pool = *f.emitter.m_wasm_templates;
+    require(stale->handle == 99 && pool.used == 3 && pool.targets.size() == 2,
+            "recycled record skipped and only equivalent bodies shared");
+    require(a->handle == 1000 && b->handle == 1000 && (a->batch_slot & 63) == 0 &&
+            (b->batch_slot & 63) == 0 && (c->batch_slot & 63) == 1,
+            "one case for two records and a second for the different body");
+    require(a->batch_slot != b->batch_slot && a->batch_slot ==
+            static_cast<u32>(reinterpret_cast<std::uintptr_t>(pool.rows[0].data())) &&
+            pool.rows[0][0] == 0x80001000 && pool.rows[0][1] == -4u &&
+            pool.rows[1][0] == 0x80002000 && pool.rows[1][1] == 128,
+            "tagged row addresses preserve signed and multi-byte literals");
+    require((a->hits & Op::SLOT_WITH_COUNTS) && b->hits == Op::SLOT_ONLY &&
+            a->links.cells[0].pc != b->links.cells[0].pc,
+            "prefix and full record keep their own accounting and cells");
+    const std::vector<u8> loads{0x20, 51, 0x28, 2, 0, 0x20, 51, 0x28, 2, 4, 0x6a, 0x0f};
+    require(std::search(module_bytes.begin(), module_bytes.end(), loads.begin(), loads.end()) !=
+            module_bytes.end(), "compiled template uses ordered row loads");
+    f.emitter.ResetWasmBatches(false);
+    auto* d = queue(5, 0x80005000, 7, true);
+    drain();
+    require(module_bytes.empty() && d->handle == a->handle && pool.used == 4 &&
+            pool.rows[0][1] == -4u && pool.records == 4 && pool.cases == 2 && pool.functions == 1,
+            "all-hit promotion reuses code without overwriting live rows");
+    auto* e = queue(6, 0x80006000, 8, true);
+    s_wasm_block_bodies[6].push_back(0x45);
+    fail_install = true;
+    drain();
+    fail_install = false;
+    require(e->handle == 6 && pool.used == 4 && pool.targets.empty() && pool.rows[0][1] == -4u,
+            "failed install publishes nothing and retains old rows");
+    sharing_disabled = true;
+    auto* legacy = queue(7, 0x80007000, 9, true);
+    drain();
+    sharing_disabled = false;
+    require(!module_bytes.empty() && legacy->batch_slot == 0 && pool.used == 4,
+            "disabled promotion uses ordinary slots");
+    pool.used = pool.rows.size();
+    auto* capped = queue(8, 0x80008000, 10, true);
+    drain();
+    require(capped->batch_slot == 0 && pool.targets.empty(), "full pool falls back");
+    f.emitter.ClearCache();
+    require(!pool.used && !pool.records && pool.targets.empty() && pool.rows[0][1] == -4u,
+            "full clear allows row reuse only at the next promotion");
+
+    WasmBodyTemplate shape;
+    std::vector<u8> embedded{0x44, 0x41, 0x80, 0x80, 0x80, 0x80, 0x78, 0, 0, 0x1a, 0x41, 0};
+    require(!ScanWasmBody(embedded, nullptr, &shape), "skip opcodes inside f64 immediates");
+    std::vector<u8> swapped;
+    EmitI32Const(swapped, 0x80001000);
+    EmitLocalSet(swapped, 2);
+    SwapTest::mask = 0;
+    SwapTest::EmitBswap32FromLocal(swapped, 2);
+    require(ScanWasmBody(swapped, nullptr, &shape) && shape.count == 1, "scan rotated XOR swap");
+    WasmBodyTemplate too_many;
+    std::vector<u8> overflow;
+    for (int i = 0; i < 17; ++i) {
+      EmitI32Const(overflow, 0x80000000u + i);
+      if (i < 16) overflow.push_back(0x1a);
+    }
+    require(!ScanWasmBody(overflow, nullptr, &too_many), "oversized literal lists require a private case");
+  });
+  group("generic and direct-WASM callback dispatch both publish only normal terminal completion", [] {
+    for (u32 max_functions : {1u, 4u, 8u})
+    for (u32 queued : {17u, 35u, 49u, 63u, 64u, 65u, 80u, 97u, 112u, 126u, 127u, 128u, 129u}) {
+      const u32 limit = max_functions == 8 ? 128u : 64u;
+      if (queued > limit + 1) continue;
+      const u32 count = std::min(queued, limit);
+      const bool mixed = queued == 126;  // 63 private cases, then 63 instances of one template.
+      GateFixture f;
+      groups_disabled = max_functions == 1;
+      large_groups_disabled = max_functions == 4;
+      module_bytes.clear();
+      alignas(16) std::array<u8, 16384> code{};
       using Op = CachedInterpreter::WasmBlockOperands;
       std::vector<Op*> records;
       f.emitter.SetCodePtr(code.data(), code.data() + code.size());
-      for (u32 i = 0; i < count; ++i) {
+      for (u32 i = 0; i < queued; ++i) {
         auto* raw = f.emitter.GetWritableCodePtr() + sizeof(CachedInterpreter::AnyCallback);
         const int h = static_cast<int>(i + 1);
         f.emitter.Write(CachedInterpreter::RunWasmBlock, Op{h, 0x2000, 7, 3, 2, 1});
+        require(!f.emitter.HasWriteFailed(), "batch fixture storage");
         records.push_back(reinterpret_cast<Op*>(raw));
-        s_wasm_block_bodies[h] = {0x41, static_cast<u8>(i)};
+        EmitI32Const(s_wasm_block_bodies[h], mixed && i >= 63 ? 0x80000000u + i : i);
+        if (queued == 129 && i == 70)
+          s_wasm_batch_pending.emplace_back(raw, 1);  // recycled record, old body still present
         s_wasm_batch_pending.emplace_back(raw, h);
       }
-      f.emitter.MaybeBuildWasmBatch();
-      if (!disabled && count < 64) {
-        require(module_bytes.empty(), "hold a partial module until timeout");
-        s_wasm_batch_wait_slices = WASM_BATCH_MAX_WAIT_SLICES - 1;
+      const u32 due = groups_disabled || count == limit ? 1 :
+                      count >= 64 ? 500 : WASM_BATCH_MAX_WAIT_SLICES;
+      for (u32 slice = 1; slice < due; ++slice) {
         f.emitter.MaybeBuildWasmBatch();
+        require(module_bytes.empty(), "partial group promoted early");
       }
-      const u8 functions = disabled ? 1 : static_cast<u8>(count / 16);
+      f.emitter.MaybeBuildWasmBatch();
+      require(s_wasm_batch_wait_slices == 0, "promotion resets queue age");
+      const u32 distinct = mixed ? 64 : count;
+      const u8 functions = groups_disabled ? 1 : static_cast<u8>(distinct / 16);
       std::vector<u8> section{7, static_cast<u8>(5 * functions), functions, 1, 'f', 0, 19};
       for (u8 j = 1; j < functions; ++j)
         section.insert(section.end(), {2, 'f', static_cast<u8>('0' + j), 0, static_cast<u8>(19 + j)});
       require(std::search(module_bytes.begin(), module_bytes.end(), section.begin(), section.end()) !=
               module_bytes.end(), "numbered exports follow helper imports");
       for (u32 i = 0; i < count; ++i) {
-        const u32 j = ((i + 1) * functions - 1) / count;
+        const u32 index = std::min(i, distinct - 1);
+        const u32 j = ((index + 1) * functions - 1) / distinct;
+        const u32 row = mixed && i >= 63 ? static_cast<u32>(reinterpret_cast<std::uintptr_t>(
+            f.emitter.m_wasm_templates->rows[i - 63].data())) : 0;
         require(records[i]->handle == 1000 + static_cast<int>(j) &&
-                records[i]->Argument(99) == static_cast<int>(i - j * count / functions),
+                records[i]->Argument(99) == static_cast<int>(row | (index - j * distinct / functions)),
                 "consecutive handles and local slots");
+      }
+      if (queued > count) {
+        require(s_wasm_batch_pending.size() == 1 && s_wasm_block_bodies.size() == 1 &&
+                records.back()->handle == static_cast<int>(queued), "leave the excess record queued");
+        s_wasm_batch_wait_slices = WASM_BATCH_MAX_WAIT_SLICES - 1;
+        f.emitter.MaybeBuildWasmBatch();
+        require(records.back()->handle == 1000 && records.back()->Argument(99) == 0,
+                "the next module starts at slot zero");
       }
       require(s_wasm_block_bodies.empty() && s_wasm_batch_pending.empty(), "promotion consumes inputs");
     }
-    groups_disabled = false;
+    groups_disabled = large_groups_disabled = false;
     enum class Exit { Normal, Halt, Invalidate, Features, Stop };
     for (bool slot : {false, true}) for (bool disabled : {false, true})
     for (Exit exit : {Exit::Normal, Exit::Halt, Exit::Invalidate,
@@ -414,7 +679,10 @@ int main()
       require(L::active_context == nullptr, "direct/generic loop closes context");
     }
   });
-  std::cout << "{\"passed\":["; for (std::size_t i = 0; i < passed.size(); ++i) { if (i) std::cout << ','; std::cout << std::quoted(passed[i]); }
+  std::cout << "{\"fpModule\":[";
+  for (std::size_t i = 0; i < fp_module.size(); ++i)
+    std::cout << (i ? "," : "") << unsigned(fp_module[i]);
+  std::cout << "],\"passed\":["; for (std::size_t i = 0; i < passed.size(); ++i) { if (i) std::cout << ','; std::cout << std::quoted(passed[i]); }
   std::cout << "],\"failed\":["; for (std::size_t i = 0; i < failed.size(); ++i) { if (i) std::cout << ','; std::cout << std::quoted(failed[i]); }
   std::cout << "]}\n"; return failed.empty() ? 0 : 1;
 }

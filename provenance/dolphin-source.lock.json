@@ -25,7 +25,7 @@
       "commit": "01e0577914a75a2569c846778c2f93aa8e6feddd"
     }
   },
-  "patchSeriesSha256": "396e76170c199e473a4357b31abf909fdc8c524de298347e086426141de0db55",
+  "patchSeriesSha256": "f8c2d44550afb8717a157dade217b2f51ee9e75d157dfaafd4a4c732e8175b0e",
   "patches": [
     {
       "order": 1,
@@ -717,6 +717,14 @@
     },
     {
       "order": 87,
+      "cwd": ".",
+      "hashMode": "lf-normalized",
+      "path": "patches/dolphin-wasm/snapshot/0090-jit-shared-bodies-and-address-reuse.patch",
+      "size": 44733,
+      "sha256": "7e294f5a8d18185d893b43617e29f9721e9e7c7930d10bbacf31d62e94f9af55"
+    },
+    {
+      "order": 88,
       "cwd": "Externals/SFML/SFML",
       "hashMode": "lf-normalized",
       "path": "patches/dolphin-wasm/submodules/0001-sfml-emscripten-config.patch",
@@ -724,7 +732,7 @@
       "sha256": "f82197a21fe982ad83f6ee7bbf5a03839b1cebd4d64da3eab11263842bf61d89"
     },
     {
-      "order": 88,
+      "order": 89,
       "cwd": "Externals/xxhash/xxHash",
       "hashMode": "lf-normalized",
       "path": "patches/dolphin-wasm/submodules/0002-xxhash-wasm-simd-scalar.patch",
