@@ -9,6 +9,8 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 
+import { compileCached } from "./native/cached-compile.mjs";
+
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const nativeRoot = join(root, "vendor/dolphin/Source/Core");
 const sourcePath = join(nativeRoot, "VideoBackends/WebGPU/WebGPUGfx.cpp");
@@ -185,7 +187,7 @@ test("retained native UBO slices survive ring wrap with content caching off or o
       const cpp = join(directory, `${name}.cpp`);
       const executable = join(directory, `${name}${process.platform === "win32" ? ".exe" : ""}`);
       writeFileSync(cpp, nativeHarness(text));
-      const compiled = spawnSync(compiler, ["-std=c++17", "-O2", "-I", nativeRoot,
+      const compiled = compileCached(compiler, ["-std=c++17", "-O2", "-I", nativeRoot,
         cpp, "-o", executable], { cwd: root, encoding: "utf8" });
       assert.equal(compiled.status, 0, compiled.stderr || compiled.stdout);
       return spawnSync(executable, [], { cwd: root, encoding: "utf8" });

@@ -1,5 +1,5 @@
 from pathlib import Path
-from test_support import ROOT, SOURCE, COMPILER, NATIVE_FLAGS
+from test_support import ROOT, SOURCE, COMPILE, COMPILER, NATIVE_FLAGS
 import hashlib
 import json
 import re
@@ -24,7 +24,7 @@ template = (OWN / 'stats.template.cpp').read_text(encoding='utf8')
 template = template.replace('/* COUNTERS */', decls).replace('/* ACTUAL_GETTER_CACHE_PREFIX */', getter)
 file = OWN / 'stats.cpp'; file.write_text(template, encoding='utf8')
 compiler = COMPILER
-build = subprocess.run([compiler, '-std=c++20', '-O2', *NATIVE_FLAGS, '-Wall', '-Wextra', '-DDOLPHIN_WEB_STATIC_EXIT_LINKS=1',
+build = subprocess.run([*COMPILE, '-std=c++20', '-O2', *NATIVE_FLAGS, '-Wall', '-Wextra', '-DDOLPHIN_WEB_STATIC_EXIT_LINKS=1',
     '-DDOLPHIN_WEB_STATIC_EXIT_LINK_STATS=1', str(file), '-o', str(OWN / 'stats.exe')], capture_output=True, text=True, timeout=60)
 (OWN / 'stats-build.log').write_text(build.stdout + build.stderr, encoding='utf8')
 if build.returncode: print(build.stdout + build.stderr)

@@ -1,5 +1,5 @@
 from pathlib import Path
-from test_support import ROOT, SOURCE, COMPILER, NATIVE_FLAGS
+from test_support import ROOT, SOURCE, COMPILE, NATIVE_FLAGS
 import hashlib
 import json
 import runpy
@@ -98,7 +98,7 @@ extra = extra.replace('/* INTEGER */', integer)
 extra = extra.replace('/* EXECUTION */', execute + '\n' + step)
 cpp = OWN / 'gates.cpp'; cpp.write_text(source + '\n' + extra, encoding='utf8')
 inputs = {str(path): hashlib.sha256(path.read_bytes()).hexdigest() for path in [SOURCE / 'CachedInterpreter.cpp', SOURCE / 'CachedInterpreterLink.h']}
-build = subprocess.run([COMPILER, '-std=c++20', '-O2', *NATIVE_FLAGS, '-Wall', '-Wextra',
+build = subprocess.run([*COMPILE, '-std=c++20', '-O2', *NATIVE_FLAGS, '-Wall', '-Wextra',
     '-DDOLPHIN_WEB_STATIC_EXIT_LINKS=1', str(cpp), '-o', str(OWN / 'gates.exe')], capture_output=True, text=True, timeout=60)
 (OWN / 'gates-build.log').write_text(build.stdout + build.stderr, encoding='utf8')
 if build.returncode: print(build.stdout + build.stderr)

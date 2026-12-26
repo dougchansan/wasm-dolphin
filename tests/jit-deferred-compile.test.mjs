@@ -10,6 +10,8 @@ import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 
+import { compileCached } from "./native/cached-compile.mjs";
+
 const directory = dirname(fileURLToPath(import.meta.url));
 let root = directory;
 while (!existsSync(join(root, "package.json")) && dirname(root) !== root) root = dirname(root);
@@ -55,7 +57,7 @@ function compileAndRun(name, source) {
   const executable = join(work, process.platform === "win32" ? `${name}.exe` : name);
   try {
     writeFileSync(input, source);
-    const compile = spawnSync(compiler, [
+    const compile = compileCached(compiler, [
       "-std=c++20", "-O2", ...(process.platform === "win32" ? [] : ["-pthread"]),
       "-I", sourceDirectory, input, "-o", executable,
     ], { cwd: root, encoding: "utf8", timeout: 120000 });

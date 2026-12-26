@@ -1,5 +1,5 @@
 from pathlib import Path
-from test_support import ROOT, SOURCE, COMPILER, NATIVE_FLAGS
+from test_support import ROOT, SOURCE, COMPILE, NATIVE_FLAGS
 import hashlib
 import json
 import subprocess
@@ -8,7 +8,7 @@ OWN = Path(__file__).resolve().parent
 HEADER = SOURCE / 'CachedInterpreterLink.h'
 before = HEADER.read_bytes()
 exe = OWN / 'test-header.exe'
-build = subprocess.run([COMPILER,
+build = subprocess.run([*COMPILE,
     '-std=c++20', '-O2', *NATIVE_FLAGS, '-Wall', '-Wextra', '-DDOLPHIN_WEB_STATIC_EXIT_LINKS=1',
     str(OWN / 'test-header.cpp'), '-o', str(exe)], capture_output=True, text=True, timeout=60)
 (OWN / 'header-build.log').write_text(build.stdout + build.stderr, encoding='utf8')

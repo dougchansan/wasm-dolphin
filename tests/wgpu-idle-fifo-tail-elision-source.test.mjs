@@ -7,6 +7,8 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 
+import { compileCached } from "./native/cached-compile.mjs";
+
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const patchUrl = new URL(
   "../patches/dolphin-wasm/snapshot/0034-wgpu-idle-fifo-tail-elision.patch",
@@ -73,7 +75,7 @@ int main()
 }
 `);
     try {
-      const compile = spawnSync(
+      const compile = compileCached(
         compiler,
         [
           "-std=c++17",

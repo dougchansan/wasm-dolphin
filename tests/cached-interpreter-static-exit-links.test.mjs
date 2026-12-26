@@ -133,6 +133,7 @@ test("actual promoted static-exit links preserve native behavior across all 55 g
   try {
     const run = spawnSync(python, [join(assets, "run.py"), "--root", root, "--work", work, "--compiler", compiler], {
       cwd: root, encoding: "utf8", timeout: 570000, maxBuffer: 16 * 1024 * 1024,
+      env: { ...process.env, DOLPHIN_STATIC_LINK_TEST_NODE: process.execPath },
     });
     assert.equal(run.status, 0, [run.error?.message, run.stderr, run.stdout].filter(Boolean).join("\n"));
     const result = JSON.parse(await readFile(join(work, "result.json"), "utf8"));

@@ -492,6 +492,11 @@ npm run check     # syntax-check all JS entry points
 npm run perf:gate # perf regression gate
 ```
 
+Some unit tests compile small C++ programs. `npm test` keeps those programs in
+`build/native-test-cache` and reuses one only while its preprocessed source,
+flags and toolchain are unchanged; every program still runs each time. Set
+`NATIVE_COMPILE_CACHE=0` to compile them all again.
+
 Real-browser qualification uses headed Chrome and directly loads the exact
 Kirby-versus-Link save. It verifies ROM/save/checkpoint identities, sends no
 menu or gameplay input, and writes raw JSON/CSV/events plus screenshots:
