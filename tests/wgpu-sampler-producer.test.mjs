@@ -8,6 +8,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
 
+import { compileCached } from "./native/cached-compile.mjs";
+
 const root = resolve(import.meta.dirname, "..");
 const compiler = process.platform === "win32"
   ? join(process.env.USERPROFILE ?? "", "emsdk/upstream/bin/clang++.exe")
@@ -246,7 +248,7 @@ int main() {
 }
 `);
   try {
-    const compile = spawnSync(compiler, ["-std=c++17", source, "-o", executable],
+    const compile = compileCached(compiler, ["-std=c++17", source, "-o", executable],
       { cwd: root, encoding: "utf8" });
     assert.equal(compile.status, 0, compile.stderr || compile.stdout);
     const run = spawnSync(executable, [], { cwd: root, encoding: "utf8" });
@@ -333,7 +335,7 @@ int main(int argc, char** argv) {
 }
 `);
   try {
-    const compile = spawnSync(compiler,
+    const compile = compileCached(compiler,
       ["-std=c++17", "-I", fmtInclude, source, "-o", executable],
       { cwd: root, encoding: "utf8" });
     assert.equal(compile.status, 0, compile.stderr || compile.stdout);
@@ -374,7 +376,7 @@ int main(int argc, char** argv) {
       Array.from({ length: 8 }, (_, slot) =>
         `case ${slot}: return sampleTextureWrapper(${slot}u, 2, 3);`).join("\n")
     }\ndefault: return -1;\n}\n}\n#undef sampleTextureWrapper\n}\n${uberShader}\nint main() {\nfor (int i = 0; i < 8; ++i) {\nassert(specialized::call(i) == i * 100 + 23);\nassert(sampleTextureWrapper(i, 2, 3) == i * 100 + 23);\n}\nassert(sampleTextureWrapper(99, 2, 3) == 23);\n}\n`);
-    const routingCompile = spawnSync(compiler,
+    const routingCompile = compileCached(compiler,
       ["-std=c++17", routingSource, "-o", routingExecutable],
       { cwd: root, encoding: "utf8" });
     assert.equal(routingCompile.status, 0, routingCompile.stderr || routingCompile.stdout);

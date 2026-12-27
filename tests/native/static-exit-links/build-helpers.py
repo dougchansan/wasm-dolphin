@@ -1,5 +1,5 @@
 from pathlib import Path
-from test_support import ROOT, SOURCE, COMPILER, NATIVE_FLAGS
+from test_support import ROOT, SOURCE, COMPILE, NATIVE_FLAGS
 import hashlib
 import json
 import re
@@ -55,7 +55,7 @@ for key, value in {'CONSTANTS': '\n'.join(constants), 'COUNTERS': counter_decl,
                    'TITLE_EMISSION': title_constants + '\n' + title_emission}.items():
     extra = extra.replace('/* ' + key + ' */', value)
 cpp = OWN / 'helpers.cpp'; cpp.write_text(source + '\n' + extra, encoding='utf8')
-build = subprocess.run([COMPILER, '-std=c++20', '-O2', *NATIVE_FLAGS, '-Wall', '-Wextra',
+build = subprocess.run([*COMPILE, '-std=c++20', '-O2', *NATIVE_FLAGS, '-Wall', '-Wextra',
     '-DDOLPHIN_WEB_STATIC_EXIT_LINKS=1', str(cpp), '-o', str(OWN / 'helpers.exe')], capture_output=True, text=True, timeout=60)
 (OWN / 'helpers-build.log').write_text(build.stdout + build.stderr, encoding='utf8')
 if build.returncode: print(build.stdout + build.stderr)

@@ -7,6 +7,8 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 
+import { compileCached } from "./native/cached-compile.mjs";
+
 const patchPath = new URL(
   "../patches/dolphin-wasm/snapshot/0033-webgpu-producer-phase-profile.patch",
   import.meta.url
@@ -82,7 +84,7 @@ test(
     const outputDirectory = mkdtempSync(join(tmpdir(), "wgpu-producer-profile-"));
     const executable = join(outputDirectory, process.platform === "win32" ? "profile.exe" : "profile");
     try {
-      const compile = spawnSync(
+      const compile = compileCached(
         compiler,
         [
           "-std=c++17",

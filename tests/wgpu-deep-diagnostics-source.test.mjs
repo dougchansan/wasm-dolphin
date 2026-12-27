@@ -7,6 +7,8 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 
+import { compileCached } from "./native/cached-compile.mjs";
+
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const patchUrl = new URL(
   "../patches/dolphin-wasm/snapshot/0036-webgpu-deep-diagnostic-gate.patch",
@@ -99,7 +101,7 @@ int main()
 }
 `);
   try {
-    const compile = spawnSync(compiler, [
+    const compile = compileCached(compiler, [
       "-std=c++17",
       "-I", join(root, "vendor", "dolphin", "Source", "Core"),
       source,

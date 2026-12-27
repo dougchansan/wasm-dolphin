@@ -8,6 +8,8 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import test from "node:test";
 
+import { compileCached } from "./native/cached-compile.mjs";
+
 const root = resolve(import.meta.dirname, "..");
 const nativeRoot = join(root, "vendor/dolphin/Source/Core");
 const nativeFile = "VideoBackends/WebGPU/WebGPUGfx.cpp";
@@ -253,7 +255,7 @@ test("native pipeline usage owns uniform selection across empty and repeated uti
       const cpp = join(directory, `${name}.cpp`);
       const executable = join(directory, `${name}${process.platform === "win32" ? ".exe" : ""}`);
       writeFileSync(cpp, harness(source));
-      const compiled = spawnSync(compiler, ["-std=c++20", "-O2", "-I", nativeRoot,
+      const compiled = compileCached(compiler, ["-std=c++20", "-O2", "-I", nativeRoot,
         "-I", join(root, "vendor/dolphin/Externals/fmt/fmt/include"),
         cpp, "-o", executable], { cwd: root, encoding: "utf8" });
       assert.equal(compiled.status, 0, compiled.stderr || compiled.stdout);

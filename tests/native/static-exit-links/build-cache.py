@@ -1,5 +1,5 @@
 from pathlib import Path
-from test_support import ROOT, SOURCE, COMPILER, NATIVE_FLAGS, select_link_gates
+from test_support import ROOT, SOURCE, COMPILE, NATIVE_FLAGS, select_link_gates
 import hashlib
 import json
 import subprocess
@@ -69,7 +69,7 @@ assert '/* ' not in template or not any('/* '+key+' */' in template for key in r
 generated = OWN / 'cache.cpp'; generated.write_text(template, encoding='utf8')
 inputs = {str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}
 exe = OWN / 'cache.exe'
-build = subprocess.run([COMPILER, '-std=c++20', '-O2', *NATIVE_FLAGS,
+build = subprocess.run([*COMPILE, '-std=c++20', '-O2', *NATIVE_FLAGS,
     '-Wall', '-Wextra', '-DDOLPHIN_WEB_STATIC_EXIT_LINKS=1', str(generated), '-o', str(exe)],
     capture_output=True, text=True, timeout=60)
 (OWN / 'cache-build.log').write_text(build.stdout + build.stderr, encoding='utf8')

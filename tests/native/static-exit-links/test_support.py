@@ -6,6 +6,9 @@ import re
 ROOT = Path(os.environ['DOLPHIN_STATIC_LINK_TEST_ROOT']).resolve()
 SOURCE = ROOT / 'vendor/dolphin/Source/Core/Core/PowerPC/CachedInterpreter'
 COMPILER = os.environ['DOLPHIN_STATIC_LINK_TEST_CXX']
+# With Node's path set, unchanged fixture programs are reused; they still run.
+_NODE = os.environ.get('DOLPHIN_STATIC_LINK_TEST_NODE')
+COMPILE = [_NODE, str(ROOT / 'tests/native/cached-compile.mjs'), COMPILER] if _NODE else [COMPILER]
 NATIVE_FLAGS = ([] if os.name == 'nt' else ['-pthread']) + ['-I', str(SOURCE)]
 
 _GATES = ('DOLPHIN_WEB_STATIC_EXIT_LINKS', 'DOLPHIN_WEB_STATIC_EXIT_LINK_STATS')

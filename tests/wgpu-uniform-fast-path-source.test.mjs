@@ -10,6 +10,8 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 
+import { compileCached } from "./native/cached-compile.mjs";
+
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const pinnedClang = join(process.env.USERPROFILE ?? "", "emsdk", "upstream", "bin", "clang++.exe");
 const compiler = process.platform === "win32" ? pinnedClang : "clang++";
@@ -82,7 +84,7 @@ int main()
 }
 `);
   try {
-    const compile = spawnSync(compiler, [
+    const compile = compileCached(compiler, [
       "-std=c++17",
       "-I", join(root, "vendor", "dolphin", "Source", "Core"),
       source,
