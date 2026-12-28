@@ -10101,6 +10101,7 @@ function drainWebGpuCmdRing(source = "presentation") {
   let passDepthId = 0;
   let passLoadOp = "load";
   let passHasPipe = false;
+  let passPipePending = false;
   let passSamplingKey = "0/0";
   let passNeedsVertexBuffer = false;
   let vertexBufferValid = false;
@@ -11613,6 +11614,7 @@ function drainWebGpuCmdRing(source = "presentation") {
             });
           }
           passHasPipe = false;
+          passPipePending = false;
           passNeedsVertexBuffer = false;
           vertexBufferValid = false;
           indexBufferValid = false;
@@ -11668,6 +11670,7 @@ function drainWebGpuCmdRing(source = "presentation") {
           // resource is missing or the call fails, retaining the previous
           // pipeline would silently execute the next draw with stale state.
           passHasPipe = false;
+          passPipePending = false;
           passNeedsVertexBuffer = false;
           if (!pass) {
             wgpuReplayClassifier?.recordStateOutsidePass({ op: "set-pipeline", recordIndex: read });
@@ -11676,7 +11679,13 @@ function drainWebGpuCmdRing(source = "presentation") {
             ? resolvePipeline(pid, passColorFmt, passDepthFmt, undefined,
                               !!self._wgPassRevZ, passSamplingKey)
             : null;
-          if (pass && p) {
+          if (pass && p === WGPU_PIPELINE_PENDING) {
+            // GX pipeline variant is compiling asynchronously via
+            // createRenderPipelineAsync; skip draws for this pipeline cleanly
+            // until the promise resolves without recording a missing-resource fault.
+            passPipePending = true;
+            webGpuPcfg.asyncSkip += 1;
+          } else if (pass && p) {
             const needsApply = !wgpuConsumerStateCacheEnabled ||
               wgpuPassStateCache.pipelineNeedsApply(p);
             try {
@@ -11723,11 +11732,15 @@ function drainWebGpuCmdRing(source = "presentation") {
               // The producer sets its pipeline before its texture group and
               // can retain that pipeline while textures change. Select the
               // matching layout now, before either draw opcode uses it.
-              if (passHasPipe) {
+              if (passHasPipe || passPipePending) {
                 const pipeline = resolvePipeline(self._wgCurPipe, passColorFmt,
                   passDepthFmt, undefined, !!self._wgPassRevZ, passSamplingKey);
                 passHasPipe = false;
-                if (pipeline) {
+                passPipePending = false;
+                if (pipeline === WGPU_PIPELINE_PENDING) {
+                  passPipePending = true;
+                  webGpuPcfg.asyncSkip += 1;
+                } else if (pipeline) {
                   try {
                     pass.setPipeline(pipeline);
                     dtLastPipe = pipeline;
@@ -11735,6 +11748,9 @@ function drainWebGpuCmdRing(source = "presentation") {
                       wgpuPassStateCache.recordPipelineApplied(pipeline);
                     }
                     passHasPipe = true;
+                    passNeedsVertexBuffer = Boolean(
+                      webGpuObjects.pipeTpl.get(self._wgCurPipe)?.desc?.vertex?.buffers?.length
+                    );
                   } catch (error) {
                     if (wgpuConsumerStateCacheEnabled) {
                       wgpuPassStateCache.recordPipelineApplyFailed();
@@ -12076,6 +12092,7 @@ function drainWebGpuCmdRing(source = "presentation") {
           // re-issue its own. passHasPipe is the flag the draw path checks;
           // leaving it set would run that draw with the clear pipeline.
           passHasPipe = false;
+          passPipePending = false;
           passNeedsVertexBuffer = false;
           self._wgCurPipe = 0;
           break;
@@ -13412,7 +13429,8 @@ const WGPU_BLEND_FACTOR = [
 ];
 const WGPU_BLEND_OP = ["add", "subtract", "reverse-subtract"];
 
-const webGpuPcfg = { ok: 0, fail: 0, defer: 0 };
+const WGPU_PIPELINE_PENDING = Symbol("wgpu-pipeline-pending");
+const webGpuPcfg = { ok: 0, fail: 0, defer: 0, asyncPending: 0, asyncSkip: 0 };
 
 // Day-33 A2: build a real GPURenderPipeline from the serialized
 // AbstractPipelineConfig blob (replaces the Day-32 layout:"auto" +
@@ -13454,6 +13472,8 @@ function replayCreatePipelineCfg(pipelineId, blobPtr, blobLen) {
   const topology = u[3];
   const stripIdxFmt = u[4];
   const cullCode = u[5];
+  const pcfgFlags = u[6];
+  const isGx = (pcfgFlags & 2) !== 0;
   const depthTest = u[7];
   const depthWrite = u[8];
   const depthCompare = u[9];
@@ -13616,8 +13636,9 @@ function replayCreatePipelineCfg(pipelineId, blobPtr, blobLen) {
   const s28dbg = `fs#${fsId} vs#${vsId} wm${writeMask}` +
     ` blend${blendEnable ? `1:${srcF}/${dstF}` : "0"}` +
     ` depth${hasDepth ? `${depthTest ? 1 : 0}/${depthWrite ? 1 : 0}/${depthCompare}` : "off"}`;
-  webGpuObjects.pipeTpl.set(pipelineId, { desc, target, depthBase, s28dbg, fsId, vsId });
-  // Build the default (pcfg-format) variant now so the map is warm.
+  webGpuObjects.pipeTpl.set(pipelineId, { desc, target, depthBase, s28dbg, fsId, vsId, isGx });
+  // Build the default (pcfg-format) variant now so the map is warm (async for
+  // GX pipelines, synchronous for utility/EFB/XFB pipelines).
   resolvePipeline(pipelineId, target.format, depthBase ? desc.depthStencil.format : null,
                   { vsId, fsId, attrCount, stride, blendEnable, hasDepth });
 }
@@ -13653,6 +13674,7 @@ function resolvePipeline(pipelineId, colorFmt, depthFmt, dbg, revZ, samplingKey 
   // unfilterable texture or a non-filtering sampler.
   const key = `${pipelineId}|${colorFmt}|${depthFmt}|rz${keyRz}|s${samplingKey}`;
   const cached = webGpuObjects.pipeVar.get(key);
+  if (cached === WGPU_PIPELINE_PENDING) return WGPU_PIPELINE_PENDING;
   if (cached !== undefined) return cached;
   if (!tpl) { webGpuObjects.pipeVar.set(key, null); return null; }
   const d = Object.assign({}, tpl.desc);
@@ -13712,6 +13734,60 @@ function resolvePipeline(pipelineId, colorFmt, depthFmt, dbg, revZ, samplingKey 
     const key = `final depthCompare=${d.depthStencil.depthCompare} ` +
       `write=${d.depthStencil.depthWriteEnabled}`;
     vpDiagFinalCmp.set(key, (vpDiagFinalCmp.get(key) || 0) + 1);
+  }
+  // GX game pipelines compile asynchronously via createRenderPipelineAsync so
+  // mid-game scene transitions never block Chromium's GPU process queue or
+  // stall the worker thread / AudioPcmProducer. Utility pipelines (EFB copies,
+  // clears, XFB blits, texture conversions) stay synchronous so frame buffers
+  // never skip a frame.
+  if (tpl.isGx && typeof renderGpu.device.createRenderPipelineAsync === "function") {
+    webGpuObjects.pipeVar.set(key, WGPU_PIPELINE_PENDING);
+    webGpuPcfg.asyncPending += 1;
+    const deviceAtLaunch = renderGpu.device;
+    const depthStencilSnap = d.depthStencil
+      ? { cmp: d.depthStencil.depthCompare, write: !!d.depthStencil.depthWriteEnabled }
+      : null;
+    try {
+      deviceAtLaunch.createRenderPipelineAsync(d).then((asyncPipe) => {
+        webGpuPcfg.asyncPending = Math.max(0, webGpuPcfg.asyncPending - 1);
+        if (!renderGpu || renderGpu.device !== deviceAtLaunch ||
+            !webGpuObjects.pipeTpl.has(pipelineId) ||
+            webGpuObjects.pipeVar.get(key) !== WGPU_PIPELINE_PENDING) {
+          return;
+        }
+        webGpuObjects.pipeVar.set(key, asyncPipe);
+        if (asyncPipe && depthStencilSnap) {
+          vpDiagPipeFinalDs.set(asyncPipe, depthStencilSnap);
+        }
+        webGpuPcfg.ok += 1;
+        if (webGpuPcfg.ok <= 3 || webGpuPcfg.ok % 128 === 0) {
+          console.log(`[webgpu-pcfg] variant OK (async) ${key} ` +
+            `[ok=${webGpuPcfg.ok} fail=${webGpuPcfg.fail}]`);
+        }
+      }, (err) => {
+        webGpuPcfg.asyncPending = Math.max(0, webGpuPcfg.asyncPending - 1);
+        recordRendererError("validation", err?.message || String(err));
+        if (webGpuObjects.pipeVar.get(key) === WGPU_PIPELINE_PENDING) {
+          webGpuObjects.pipeVar.set(key, null);
+        }
+        webGpuPcfg.fail += 1;
+        if ((self._wgPcfgFailN = (self._wgPcfgFailN || 0) + 1) <= 24) {
+          console.log(`[webgpu-pcfg] variant FAIL (async) ${key}` +
+            (dbg ? ` (vs=${dbg.vsId} fs=${dbg.fsId} attrs=${dbg.attrCount})` : "") +
+            `: ${String(err?.message || err).slice(0, 220)}`);
+        }
+      });
+    } catch (e) {
+      webGpuPcfg.asyncPending = Math.max(0, webGpuPcfg.asyncPending - 1);
+      webGpuPcfg.fail += 1;
+      webGpuObjects.pipeVar.set(key, null);
+      if (!self._webGpuPcfgThrew) {
+        self._webGpuPcfgThrew = true;
+        console.log(`[webgpu-pcfg] createRenderPipelineAsync threw ${key}: ${e?.message || e}`);
+      }
+      return null;
+    }
+    return WGPU_PIPELINE_PENDING;
   }
   let pipe = null;
   try {

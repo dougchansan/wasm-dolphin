@@ -3,8 +3,8 @@
   "normalization": "git-blob-lf",
   "root": {
     "baseCommit": "e22551eae1c84a7e4d0b6a5c519ef4ed4ef69df1",
-    "resultTree": "fe6cfae3a0b49df7099bd896092e5b401c2f3b59",
-    "changedPathCount": 113,
+    "resultTree": "16d8cd7736b6cc10dcb283dbe824bb4687a1f7b3",
+    "changedPathCount": 115,
     "records": [
       {
         "path": "CMakeLists.txt",
@@ -632,9 +632,9 @@
         "status": "A",
         "mode": "100644",
         "baseBlob": null,
-        "resultBlob": "358640fae0ef2176312f4e8022505b1aceb86f9c",
-        "size": 17251,
-        "sha256": "ebbf77d360559f537740991655e1a636f1da3cf4b6855665628e15ee9ec9098c"
+        "resultBlob": "a46c51ab60f3b1afee07e654215d261d7f63c0d0",
+        "size": 17250,
+        "sha256": "914ce9bbc5ae957022b4a9adb06da5b76467a5091ade513ef56ecbb87c71fde4"
       },
       {
         "path": "Source/Core/VideoBackends/WebGPU/VideoBackend.h",
@@ -677,36 +677,36 @@
         "status": "A",
         "mode": "100644",
         "baseBlob": null,
-        "resultBlob": "b4410ed7074dd8d4b240e4d984b7eb777f799073",
-        "size": 109251,
-        "sha256": "da43b6411de33fa0ca6ffcb83b51f93ad3e257d7525fd2b994584356e3c999fb"
+        "resultBlob": "b44a9e11e308194690c73d41fc4556d3a6a5dce9",
+        "size": 113325,
+        "sha256": "ebbb9adbc575a6a906a8290ceb7b8b7b61eb10a932f948ef9d673ebc4be2bff0"
       },
       {
         "path": "Source/Core/VideoBackends/WebGPU/WebGPUGfx.h",
         "status": "A",
         "mode": "100644",
         "baseBlob": null,
-        "resultBlob": "bf7cda7978f25cf7e6a7ded67cdc3bab43d115a0",
-        "size": 15991,
-        "sha256": "793f2bfcffd802f1fed8f3909ac875faa97e33cd2e41cb79cafb09468da752b8"
+        "resultBlob": "9c6c2ecd54bddb748d8ecffa53d52dc39b138e93",
+        "size": 16317,
+        "sha256": "07794d94579ea128925b26fbd2f4a2d2664115430504d9a1403cf46ee7411458"
       },
       {
         "path": "Source/Core/VideoBackends/WebGPU/WebGPUShaderTranslator.cpp",
         "status": "A",
         "mode": "100644",
         "baseBlob": null,
-        "resultBlob": "5c6e73008e9c5fe1a3d7a6d462b7ce7aff088521",
-        "size": 8598,
-        "sha256": "57394057bc1cc3bc0ab6d372070672ef7602187674ed26d272c208193fb908cf"
+        "resultBlob": "3370aec7ebe62d15de6f27bd1756254a81371b7c",
+        "size": 9142,
+        "sha256": "054ee98eb71618db9d2d8664f5079249b9585b624a64c38aeed02e8e879b3862"
       },
       {
         "path": "Source/Core/VideoBackends/WebGPU/WebGPUShaderTranslator.h",
         "status": "A",
         "mode": "100644",
         "baseBlob": null,
-        "resultBlob": "18282a14c0e68c9f265a2975edb85b297aeceba6",
-        "size": 2333,
-        "sha256": "a43868e5af2fc6fdf2c5f6362cd598a4d6c0b0925d3484869eec17ac29c281be"
+        "resultBlob": "328800079b146e8c195239f0ee513cc3ff21f679",
+        "size": 2326,
+        "sha256": "be8ad8792a05b59a5ce008e53d5d1f3a009b6962b3719065725c94796c37bff7"
       },
       {
         "path": "Source/Core/VideoBackends/WebGPU/WebGPUTexture.cpp",
@@ -763,13 +763,22 @@
         "sha256": "51d7c9e47806ce5738c03f32705c087bd9dde91e9951737ff3c1631e47602207"
       },
       {
+        "path": "Source/Core/VideoCommon/AbstractGfx.h",
+        "status": "M",
+        "mode": "100644",
+        "baseBlob": "3a3c72c68439fc7444ada6c60782ef6d1244adf4",
+        "resultBlob": "7abeb8d7c0d9e77198fd5b0129f31cf5b3b4a31a",
+        "size": 8333,
+        "sha256": "df6924cb07e198c328a94bca894c840f171fae464c9664203f43ddf2b45a19b1"
+      },
+      {
         "path": "Source/Core/VideoCommon/AsyncShaderCompiler.cpp",
         "status": "M",
         "mode": "100644",
         "baseBlob": "83eaa2e23e8342933401aa9305be202ea5baaecc",
-        "resultBlob": "60b861b464842267b1bb8b076706b87ffc8e0218",
-        "size": 6333,
-        "sha256": "df92965cb8a387772d5bb89cef3ebdb2893f7a957b2b54299faf7191eddb5cfa"
+        "resultBlob": "47d6cfc9547da94ec2f531460440e661a06064cb",
+        "size": 6544,
+        "sha256": "58a9751e5a32d554c5dfc1e23cc17eba629341fd45927b06d893a57b03fda16f"
       },
       {
         "path": "Source/Core/VideoCommon/CMakeLists.txt",
@@ -875,9 +884,9 @@
         "status": "M",
         "mode": "100644",
         "baseBlob": "2627656d0d8c20dbd17381babc858671ae17eca9",
-        "resultBlob": "d54946b0938305008b709602f6cfcf5d6835bd01",
-        "size": 54851,
-        "sha256": "5469f05d7d9434415ecdfe5b8265f139b101acffb28ee56298a7a4c93351cd82"
+        "resultBlob": "ac4d22bdc06e0464dfc82ebb6ce68f3a5b355555",
+        "size": 54955,
+        "sha256": "177c95ca63bc727b41634a94167f9cd24fe710adbc2b7b20dc804474b4a0de6b"
       },
       {
         "path": "Source/Core/VideoCommon/ShaderGenCommon.cpp",
@@ -887,6 +896,15 @@
         "resultBlob": "cf9793efccf7cdaf57486d655b31b10c92d6e9af",
         "size": 15161,
         "sha256": "5d2514d167829d85a17ca49b02c20f1ecbbaf958cba92283862558a5bb6fb468"
+      },
+      {
+        "path": "Source/Core/VideoCommon/Spirv.cpp",
+        "status": "M",
+        "mode": "100644",
+        "baseBlob": "9fcef18d134a39e137e7026189f7b2619e1e5c75",
+        "resultBlob": "e281f7b4efe3503460cfeda3083ff88b7126ea4b",
+        "size": 12053,
+        "sha256": "bd7a4ec7da5d504c23f6327ae2b5ec9a2f874c042b8fadf08d05cf7931018bee"
       },
       {
         "path": "Source/Core/VideoCommon/TextureConversionShader.cpp",
@@ -1059,5 +1077,5 @@
       ]
     }
   ],
-  "contentSha256": "59a9e34fa5f9399c18351d22fc1694314663df4c66c29ec04a7166125c7b68e7"
+  "contentSha256": "295cdcf7e4b2d45275a9b5c2dda93e905d70bd4057babacc018d608549dd38de"
 }

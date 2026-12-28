@@ -1,0 +1,707 @@
+diff --git a/Source/Core/VideoBackends/WebGPU/VideoBackend.cpp b/Source/Core/VideoBackends/WebGPU/VideoBackend.cpp
+index 358640fae0..a46c51ab60 100644
+--- a/Source/Core/VideoBackends/WebGPU/VideoBackend.cpp
++++ b/Source/Core/VideoBackends/WebGPU/VideoBackend.cpp
+@@ -99,7 +99,7 @@ void VideoBackend::InitBackendInfo(const WindowSystemInfo& /* wsi */)
+   g_backend_info.bSupportsDepthReadback = false;
+   g_backend_info.bSupportsPartialDepthCopies = false;
+   g_backend_info.bSupportsFramebufferFetch = false;
+-  g_backend_info.bSupportsBackgroundCompiling = false;
++  g_backend_info.bSupportsBackgroundCompiling = true;
+   g_backend_info.bSupportsLogicOp = true;
+   g_backend_info.bSupportsShaderBinaries = false;
+   g_backend_info.bSupportsPipelineCacheData = false;
+diff --git a/Source/Core/VideoBackends/WebGPU/WebGPUGfx.cpp b/Source/Core/VideoBackends/WebGPU/WebGPUGfx.cpp
+index b4410ed707..b44a9e11e3 100644
+--- a/Source/Core/VideoBackends/WebGPU/WebGPUGfx.cpp
++++ b/Source/Core/VideoBackends/WebGPU/WebGPUGfx.cpp
+@@ -25,6 +25,7 @@
+ 
+ #include "VideoCommon/AbstractPipeline.h"
+ #include "VideoCommon/AbstractShader.h"
++#include "VideoCommon/AsyncShaderCompiler.h"
+ #include "VideoCommon/BPMemory.h"
+ #include "VideoCommon/CPMemory.h"
+ #include "VideoCommon/NativeVertexFormat.h"
+@@ -39,6 +40,7 @@
+ #include "VideoCommon/WasmWgpuIdleFifoTailGate.h"
+ 
+ #include <algorithm>
++#include <memory>
+ 
+ // Renderer feature mask. ENABLE polarity, and DEFAULT ON: the renderer is
+ // correct out of the box even if the host never calls the setter. This used to
+@@ -719,94 +721,159 @@ WebGPUGfx::CreateFramebuffer(AbstractTexture* color_attachment, AbstractTexture*
+                                    std::move(additional_color_attachments));
+ }
+ 
+-// Day-24: a real shader. When the GLSL→SPIR-V→WGSL chain succeeds and
+-// the device builds a module, m_module is non-null and m_wgsl holds
+-// the translated source (kept for the Day-25 pipeline path + debug).
+-// On any failure the shader still exists as a valid AbstractShader
+-// handle (m_module == nullptr) so VideoCommon / the Software path
+-// keep working — the GPU render path just won't use this one yet.
++namespace
++{
++// True exclusively on WebGPU AsyncShaderCompiler background worker pthreads.
++// Off-thread compilation performs pure-CPU GLSL->SPIR-V->WGSL translation and
++// WPL3 serialization without touching the single-producer m_cmd_stream ring;
++// emission to m_cmd_stream happens lazily on the video thread via
++// PrepareAsyncPipeline() / SetPipeline().
++thread_local bool t_in_webgpu_async_compiler = false;
++
++class WebGPUAsyncShaderCompiler final : public VideoCommon::AsyncShaderCompiler
++{
++protected:
++  bool WorkerThreadInitWorkerThread(void* /* param */) override
++  {
++    t_in_webgpu_async_compiler = true;
++    return true;
++  }
++
++  void WorkerThreadExit(void* /* param */) override { t_in_webgpu_async_compiler = false; }
++};
++}  // namespace
++
++struct WebGPUShaderState
++{
++  ShaderStage stage = ShaderStage::Vertex;
++  // Immutable after CreateShaderFromSource() completes; safe to read lock-free
++  // from AsyncShaderCompiler background worker pthreads in CreatePipeline().
++  bool translated = false;
++  // Video-thread-only after publication: emitted once into m_cmd_stream and cleared.
++  std::string wgsl;
++  u32 bridge_id = 0;
++  bool emit_attempted = false;
++};
++
++// Day-24: a real shader. Holds a shared WebGPUShaderState so pipelines built
++// on background compiler pthreads can retain translated WGSL safely until the
++// video thread emits OP_CREATE_SHADER once into the single-producer ring.
+ class WebGPUShader final : public AbstractShader
+ {
+ public:
+-  // Day-28: the real GPUShaderModule lives on the discio worker (the
+-  // pthread can't own a device — Day-26). m_bridge_id is the
+-  // producer-assigned id the consumer keyed its module under; 0 means
+-  // translation failed / no module (Software fallback). m_wgsl kept
+-  // for the Day-29 pipeline opcode + debugging.
+-  WebGPUShader(ShaderStage stage, u32 bridge_id, std::string wgsl)
+-      : AbstractShader(stage), m_bridge_id(bridge_id), m_wgsl(std::move(wgsl))
++  WebGPUShader(ShaderStage stage, std::shared_ptr<WebGPUShaderState> state)
++      : AbstractShader(stage), m_state(std::move(state))
+   {
+   }
+   ~WebGPUShader() override = default;
+ 
+-  u32 GetBridgeId() const { return m_bridge_id; }
+-  const std::string& GetWgsl() const { return m_wgsl; }
++  u32 GetBridgeId() const { return m_state ? m_state->bridge_id : 0u; }
++  const std::shared_ptr<WebGPUShaderState>& GetState() const { return m_state; }
+   BinaryData GetBinary() const override { return {}; }
+ 
+ private:
+-  u32 m_bridge_id = 0;
+-  std::string m_wgsl;
++  std::shared_ptr<WebGPUShaderState> m_state;
+ };
+ 
+-std::unique_ptr<AbstractShader>
+-WebGPUGfx::CreateShaderFromSource(ShaderStage stage, std::string_view source,
+-                                  VideoCommon::ShaderIncluder* /* shader_includer */,
+-                                  std::string_view /* name */)
++u32 WebGPUGfx::EnsureShaderEmitted(WebGPUShaderState* state)
+ {
+-  DolphinWeb::WebGpuProducerProfile::ScopedSample producer_profile(
+-      DolphinWeb::WebGpuProducerProfile::Phase::ShaderTranslateEmit);
+-  // Day-28: Dolphin GLSL → glslang → SPIR-V → Naga → WGSL (all C++,
+-  // on this pthread — Day-22/23) → CreateShader opcode through the
+-  // command ring → the discio worker builds the real
+-  // GPUShaderModule on its device (Day-26 bypass). The pthread never
+-  // touches a device. Any failure (translate fail / ring not ready /
+-  // ring full) yields bridge_id 0 → module-less handle, Software
+-  // path keeps rendering. Counters logged early to track how much of
+-  // Dolphin's real shader set survives the chain.
+-  m_cmd_stream.EnsureRing();
++  if (!state)
++    return 0;
++  if (state->bridge_id != 0)
++    return state->bridge_id;
++  if (t_in_webgpu_async_compiler)
++    return 0;
+ 
+-  std::string wgsl_text;
+-  u32 bridge_id = 0;
+-  auto wgsl = GlslToWgsl(stage, source);
+-  if (wgsl)
++  m_cmd_stream.EnsureRing();
++  if (state->wgsl.empty())
+   {
+-    wgsl_text = std::move(*wgsl);
+-    bridge_id = m_cmd_stream.PushCreateShader(wgsl_text.data(), wgsl_text.size(),
+-                                              static_cast<u32>(stage));
++    if (!state->emit_attempted)
++    {
++      state->emit_attempted = true;
++      ++m_shader_fail;
++      const u32 total = m_shader_ok + m_shader_fail;
++      if (total <= 64 || (total % 256) == 0)
++      {
++        const std::string err = LastShaderTranslateError();
++        EM_ASM(
++            {
++              if (typeof console !== 'undefined')
++                console.log('[webgpu-shader] ok=' + $0 + ' fail=' + $1 +
++                            ' (stage=' + $2 + ' xlat=0 id=0) firstErr=' +
++                            (UTF8ToString($3) || '<none>'));
++            },
++            m_shader_ok, m_shader_fail, static_cast<int>(state->stage), err.c_str());
++      }
++    }
++    return 0;
+   }
+ 
++  if (!m_cmd_stream.ready())
++    return 0;
++
++  const u32 bridge_id = m_cmd_stream.PushCreateShader(state->wgsl.data(), state->wgsl.size(),
++                                                      static_cast<u32>(state->stage));
++  state->emit_attempted = true;
+   if (bridge_id != 0)
+   {
++    state->bridge_id = bridge_id;
++    state->wgsl.clear();
++    state->wgsl.shrink_to_fit();
+     ++m_shader_ok;
+-    // Day-29/32: remember the first translatable vertex AND pixel
+-    // shader so ShowImage can build a real pipeline from a real
+-    // Dolphin VS+FS pair (Day-32 proves shader-interface
+-    // compatibility through the bridge; Day-29 used a hand FS).
+-    if (stage == ShaderStage::Vertex && m_test_vs_id == 0)
++    if (state->stage == ShaderStage::Vertex && m_test_vs_id == 0)
+       m_test_vs_id = bridge_id;
+-    if (stage == ShaderStage::Pixel && m_test_fs_id == 0)
++    if (state->stage == ShaderStage::Pixel && m_test_fs_id == 0)
+       m_test_fs_id = bridge_id;
+   }
+   else
++  {
+     ++m_shader_fail;
++  }
+ 
+   const u32 total = m_shader_ok + m_shader_fail;
+   if ((DolphinWeb::WgpuDeepDiagnostics::IsEnabled() || m_shader_fail != 0) &&
+       (total <= 64 || (total % 256) == 0))
+   {
++    const std::string err = LastShaderTranslateError();
+     EM_ASM(
+         {
+           if (typeof console !== 'undefined')
+             console.log('[webgpu-shader] ok=' + $0 + ' fail=' + $1 +
+-                        ' (stage=' + $2 + ' xlat=' + $3 + ' id=' + $4 + ') firstErr=' +
+-                        (UTF8ToString($5) || '<none>'));
++                        ' (stage=' + $2 + ' xlat=1 id=' + $3 + ') firstErr=' +
++                        (UTF8ToString($4) || '<none>'));
+         },
+-        m_shader_ok, m_shader_fail, static_cast<int>(stage),
+-        wgsl_text.empty() ? 0 : 1, static_cast<int>(bridge_id),
+-        LastShaderTranslateError().c_str());
++        m_shader_ok, m_shader_fail, static_cast<int>(state->stage), static_cast<int>(bridge_id),
++        err.c_str());
++  }
++
++  return state->bridge_id;
++}
++
++std::unique_ptr<AbstractShader>
++WebGPUGfx::CreateShaderFromSource(ShaderStage stage, std::string_view source,
++                                  VideoCommon::ShaderIncluder* /* shader_includer */,
++                                  std::string_view /* name */)
++{
++  const bool on_async_worker = t_in_webgpu_async_compiler;
++  std::optional<DolphinWeb::WebGpuProducerProfile::ScopedSample> producer_profile;
++  if (!on_async_worker)
++  {
++    producer_profile.emplace(DolphinWeb::WebGpuProducerProfile::Phase::ShaderTranslateEmit);
+   }
+ 
+-  return std::make_unique<WebGPUShader>(stage, bridge_id, std::move(wgsl_text));
++  auto state = std::make_shared<WebGPUShaderState>();
++  state->stage = stage;
++  auto wgsl = GlslToWgsl(stage, source);
++  if (wgsl && !wgsl->empty())
++  {
++    state->wgsl = std::move(*wgsl);
++    state->translated = true;
++  }
++
++  if (!on_async_worker)
++    EnsureShaderEmitted(state.get());
++
++  return std::make_unique<WebGPUShader>(stage, std::move(state));
+ }
+ 
+ std::unique_ptr<AbstractShader> WebGPUGfx::CreateShaderFromBinary(ShaderStage stage,
+@@ -817,13 +884,11 @@ std::unique_ptr<AbstractShader> WebGPUGfx::CreateShaderFromBinary(ShaderStage st
+   // No SPIR-V/binary shader cache path for WebGPU (the browser only
+   // takes WGSL). Dolphin always also calls CreateShaderFromSource, so
+   // a bridge-id-0 handle here is fine.
+-  return std::make_unique<WebGPUShader>(stage, 0u, std::string{});
++  auto state = std::make_shared<WebGPUShaderState>();
++  state->stage = stage;
++  return std::make_unique<WebGPUShader>(stage, std::move(state));
+ }
+ 
+-// Day-33 A2: a real pipeline. m_bridge_id is the consumer-side
+-// GPURenderPipeline the discio worker built from the serialized
+-// AbstractPipelineConfig (0 = not yet built / shader missing — the
+-// SetPipeline opcode is skipped, draw falls back like the SW hybrid).
+ class WebGPUPipeline final : public AbstractPipeline
+ {
+ public:
+@@ -834,7 +899,26 @@ public:
+   u32 GetBridgeId() const { return m_bridge_id; }
+ 
+ private:
+-  u32 m_bridge_id = 0;
++  mutable u32 m_bridge_id = 0;
++
++public:
++  WebGPUPipeline(const AbstractPipelineConfig& config,
++                 std::shared_ptr<struct WebGPUShaderState> vs_state,
++                 std::shared_ptr<struct WebGPUShaderState> fs_state,
++                 std::vector<u8> deferred_blob)
++      : AbstractPipeline(config), m_vs_state(std::move(vs_state)),
++        m_fs_state(std::move(fs_state)), m_deferred_blob(std::move(deferred_blob))
++  {
++  }
++  void SetBridgeId(u32 id) const { m_bridge_id = id; }
++  const std::shared_ptr<struct WebGPUShaderState>& GetVsState() const { return m_vs_state; }
++  const std::shared_ptr<struct WebGPUShaderState>& GetFsState() const { return m_fs_state; }
++  std::vector<u8>& MutableDeferredBlob() const { return m_deferred_blob; }
++
++private:
++  std::shared_ptr<struct WebGPUShaderState> m_vs_state;
++  std::shared_ptr<struct WebGPUShaderState> m_fs_state;
++  mutable std::vector<u8> m_deferred_blob;
+ };
+ 
+ // ---- Day-33 A2: AbstractPipelineConfig → WebGPU pipeline blob -----
+@@ -999,7 +1083,11 @@ std::vector<u8> SerializePipelineConfig(const AbstractPipelineConfig& cfg, u32 v
+   case CullMode::All: cull_code = 0; cull_all = 1; break;
+   }
+   PutU32(b, cull_code);
+-  PutU32(b, cull_all);
++  // Word 6 flags: bit 0 = cull_all, bit 1 = AbstractPipelineUsage::GX (eligible
++  // for non-blocking createRenderPipelineAsync on the WebGPU consumer while
++  // keeping utility/EFB/XFB pipelines strictly synchronous).
++  const u32 pcfg_flags = cull_all | (cfg.usage == AbstractPipelineUsage::GX ? 0x2u : 0u);
++  PutU32(b, pcfg_flags);
+ 
+   // Depth. WebGPU depthCompare code 0..7 = never,less,equal,
+   // less-equal,greater,not-equal,greater-equal,always — identical
+@@ -1071,48 +1159,107 @@ std::vector<u8> SerializePipelineConfig(const AbstractPipelineConfig& cfg, u32 v
+ }
+ }  // namespace
+ 
++static void PatchU32(std::vector<u8>& b, size_t byte_offset, u32 v)
++{
++  b[byte_offset + 0] = static_cast<u8>(v & 0xff);
++  b[byte_offset + 1] = static_cast<u8>((v >> 8) & 0xff);
++  b[byte_offset + 2] = static_cast<u8>((v >> 16) & 0xff);
++  b[byte_offset + 3] = static_cast<u8>((v >> 24) & 0xff);
++}
++
++u32 WebGPUGfx::EnsurePipelineEmitted(const WebGPUPipeline* pipeline)
++{
++  if (!pipeline)
++    return 0;
++  if (pipeline->GetBridgeId() != 0)
++    return pipeline->GetBridgeId();
++  if (t_in_webgpu_async_compiler)
++    return 0;
++
++  auto& blob = pipeline->MutableDeferredBlob();
++  if (blob.size() < 12)
++    return 0;
++
++  m_cmd_stream.EnsureRing();
++  if (!m_cmd_stream.ready())
++    return 0;
++
++  const u32 vs_id = EnsureShaderEmitted(pipeline->GetVsState().get());
++  const u32 fs_id = EnsureShaderEmitted(pipeline->GetFsState().get());
++  if (vs_id == 0 || fs_id == 0)
++    return 0;
++
++  PatchU32(blob, 4, vs_id);
++  PatchU32(blob, 8, fs_id);
++  const u32 bridge_id = m_cmd_stream.PushCreatePipelineCfg(blob.data(), blob.size());
++
++  static u32 s_pcfg_ok = 0, s_pcfg_skip = 0;
++  if (bridge_id != 0)
++  {
++    pipeline->SetBridgeId(bridge_id);
++    blob.clear();
++    blob.shrink_to_fit();
++    ++s_pcfg_ok;
++  }
++  else
++  {
++    ++s_pcfg_skip;
++  }
++  const u32 tot = s_pcfg_ok + s_pcfg_skip;
++  if ((DolphinWeb::WgpuDeepDiagnostics::IsEnabled() || s_pcfg_skip != 0) &&
++      (tot <= 48 || (tot % 256) == 0))
++  {
++    EM_ASM(
++        {
++          if (typeof console !== 'undefined')
++            console.log('[webgpu-pcfg] emit ok=' + $0 + ' skip=' + $1 +
++                        ' (vs=' + $2 + ' fs=' + $3 + ' id=' + $4 + ')');
++        },
++        s_pcfg_ok, s_pcfg_skip, static_cast<int>(vs_id), static_cast<int>(fs_id),
++        static_cast<int>(bridge_id));
++  }
++  return bridge_id;
++}
++
+ std::unique_ptr<AbstractPipeline>
+ WebGPUGfx::CreatePipeline(const AbstractPipelineConfig& config,
+                           const void* /* cache_data */, size_t /* cache_data_length */)
+ {
+-  DolphinWeb::WebGpuProducerProfile::ScopedSample producer_profile(
+-      DolphinWeb::WebGpuProducerProfile::Phase::PipelineSerializeEmit);
+-  // Day-33 A2: serialize the real Dolphin pipeline state and ship it
+-  // over the ring so the discio worker builds a real
+-  // GPURenderPipeline (replacing the Day-32 layout:"auto" + test-FS
+-  // proof). The draw path still uses the proven DrawTest opcode this
+-  // session — A3/A4 wire SetPipeline/vertex buffers/bind groups — so
+-  // this measures real-pipeline build coverage (the same disasm-probe
+-  // methodology that took shader coverage 9%→100%).
+-  m_cmd_stream.EnsureRing();
++  const bool on_async_worker = t_in_webgpu_async_compiler;
++  std::optional<DolphinWeb::WebGpuProducerProfile::ScopedSample> producer_profile;
++  if (!on_async_worker)
++  {
++    producer_profile.emplace(DolphinWeb::WebGpuProducerProfile::Phase::PipelineSerializeEmit);
++  }
+ 
+-  u32 bridge_id = 0;
+   const auto* vs = static_cast<const WebGPUShader*>(config.vertex_shader);
+   const auto* fs = static_cast<const WebGPUShader*>(config.pixel_shader);
+-  const u32 vs_id = vs ? vs->GetBridgeId() : 0;
+-  const u32 fs_id = fs ? fs->GetBridgeId() : 0;
+-  if (m_cmd_stream.ready() && vs_id != 0 && fs_id != 0)
++  auto vs_state = vs ? vs->GetState() : nullptr;
++  auto fs_state = fs ? fs->GetState() : nullptr;
++
++  std::vector<u8> blob;
++  const bool vs_valid = vs_state && vs_state->translated;
++  const bool fs_valid = fs_state && fs_state->translated;
++  if (vs_valid && fs_valid)
+   {
+-    const std::vector<u8> blob = SerializePipelineConfig(config, vs_id, fs_id);
+-    bridge_id = m_cmd_stream.PushCreatePipelineCfg(blob.data(), blob.size());
++    blob = SerializePipelineConfig(config, 0u, 0u);
++  }
+ 
+-    static u32 s_pcfg_ok = 0, s_pcfg_skip = 0;
+-    if (bridge_id != 0)
+-      ++s_pcfg_ok;
+-    else
+-      ++s_pcfg_skip;
+-    const u32 tot = s_pcfg_ok + s_pcfg_skip;
+-    if ((DolphinWeb::WgpuDeepDiagnostics::IsEnabled() || s_pcfg_skip != 0) &&
+-        (tot <= 48 || (tot % 256) == 0))
++  if (on_async_worker)
++  {
++    return std::make_unique<WebGPUPipeline>(config, std::move(vs_state), std::move(fs_state),
++                                            std::move(blob));
++  }
++
++  u32 bridge_id = 0;
++  if (vs_valid && fs_valid)
++  {
++    auto sync_pipeline = std::make_unique<WebGPUPipeline>(config, std::move(vs_state),
++                                                          std::move(fs_state), std::move(blob));
++    bridge_id = EnsurePipelineEmitted(sync_pipeline.get());
++    if (bridge_id == 0)
+     {
+-      EM_ASM(
+-          {
+-            if (typeof console !== 'undefined')
+-              console.log('[webgpu-pcfg] emit ok=' + $0 + ' skip=' + $1 +
+-                          ' (vs=' + $2 + ' fs=' + $3 + ' id=' + $4 + ')');
+-          },
+-          s_pcfg_ok, s_pcfg_skip, static_cast<int>(vs_id), static_cast<int>(fs_id),
+-          static_cast<int>(bridge_id));
++      // Emission failed or command ring was not ready; bridge_id remains 0.
+     }
+   }
+ 
+@@ -1125,6 +1272,18 @@ WebGPUGfx::CreateNativeVertexFormat(const PortableVertexDeclaration& vtx_decl)
+   return std::make_unique<NativeVertexFormat>(vtx_decl);
+ }
+ 
++void WebGPUGfx::PrepareAsyncPipeline(const AbstractPipeline* pipeline)
++{
++  if (!pipeline || t_in_webgpu_async_compiler)
++    return;
++  EnsurePipelineEmitted(static_cast<const WebGPUPipeline*>(pipeline));
++}
++
++std::unique_ptr<VideoCommon::AsyncShaderCompiler> WebGPUGfx::CreateAsyncShaderCompiler()
++{
++  return std::make_unique<WebGPUAsyncShaderCompiler>();
++}
++
+ bool WebGPUGfx::BindBackbuffer(const ClearColor& clear_color)
+ {
+   // Day-33 Phase C: target the canvas (fbId 0). The presenter then
+diff --git a/Source/Core/VideoBackends/WebGPU/WebGPUGfx.h b/Source/Core/VideoBackends/WebGPU/WebGPUGfx.h
+index bf7cda7978..9c6c2ecd54 100644
+--- a/Source/Core/VideoBackends/WebGPU/WebGPUGfx.h
++++ b/Source/Core/VideoBackends/WebGPU/WebGPUGfx.h
+@@ -22,6 +22,9 @@ using WGPUDevice = WGPUDeviceImpl*;
+ 
+ namespace WebGPU
+ {
++struct WebGPUShaderState;
++class WebGPUPipeline;
++
+ // Day-18: WebGPUGfx delegates everything-but-presentation to Software's
+ // rasteriser (SWTexture, SWFramebuffer, SWVertexLoader, Clipper,
+ // Rasterizer, SWPixelEngine — initialised in WebGPU::VideoBackend::
+@@ -75,6 +78,8 @@ public:
+   std::unique_ptr<AbstractPipeline> CreatePipeline(const AbstractPipelineConfig& config,
+                                                    const void* cache_data = nullptr,
+                                                    size_t cache_data_length = 0) override;
++  void PrepareAsyncPipeline(const AbstractPipeline* pipeline) override;
++  std::unique_ptr<VideoCommon::AsyncShaderCompiler> CreateAsyncShaderCompiler() override;
+   SurfaceInfo GetSurfaceInfo() const override;
+ 
+   bool BindBackbuffer(const ClearColor& clear_color = {}) override;
+@@ -147,6 +152,9 @@ private:
+   // the one ring; single-producer on the video pthread).
+   WebGPUCommandStream& m_cmd_stream = GetCommandStream();
+ 
++  u32 EnsureShaderEmitted(WebGPUShaderState* state);
++  u32 EnsurePipelineEmitted(const WebGPUPipeline* pipeline);
++
+   // Day-29 pipeline-replay proof: first translatable vertex-shader
+   // bridge id, and the test pipeline built from it (both one-shot).
+   u32 m_test_vs_id = 0;
+diff --git a/Source/Core/VideoBackends/WebGPU/WebGPUShaderTranslator.cpp b/Source/Core/VideoBackends/WebGPU/WebGPUShaderTranslator.cpp
+index 5c6e73008e..3370aec7eb 100644
+--- a/Source/Core/VideoBackends/WebGPU/WebGPUShaderTranslator.cpp
++++ b/Source/Core/VideoBackends/WebGPU/WebGPUShaderTranslator.cpp
+@@ -7,6 +7,7 @@
+ #include <spirv-tools/libspirv.hpp>
+ 
+ #include <algorithm>
++#include <mutex>
+ 
+ #include <emscripten/emscripten.h>
+ 
+@@ -31,9 +32,11 @@ namespace WebGPU
+ {
+ // §28cx: first shader-translation failure reason, surfaced in the on-screen
+ // [webgpu-shader] summary (the console one-shot logs get evicted by the flood).
++static std::mutex s_xlat_err_mutex;
+ static std::string s_last_xlat_error;
+-const std::string& LastShaderTranslateError()
++std::string LastShaderTranslateError()
+ {
++  std::lock_guard lock(s_xlat_err_mutex);
+   return s_last_xlat_error;
+ }
+ 
+@@ -164,10 +167,20 @@ std::optional<std::string> GlslToWgsl(ShaderStage stage, std::string_view glsl)
+     // One-shot dump (first failure only) of the offending GLSL so we
+     // can see exactly what glslang choked on (e.g. #include, an
+     // unsupported builtin). Capped + truncated to keep the log sane.
+-    static bool dumped = false;
+-    if (!dumped)
++    bool should_dump = false;
++    {
++      std::lock_guard lock(s_xlat_err_mutex);
++      static bool dumped = false;
++      if (!dumped)
++      {
++        dumped = true;
++        should_dump = true;
++      }
++      if (s_last_xlat_error.empty())
++        s_last_xlat_error = "glslang-fail stage=" + std::to_string(static_cast<int>(stage));
++    }
++    if (should_dump)
+     {
+-      dumped = true;
+       const std::string body(glsl.substr(0, std::min<size_t>(glsl.size(), 700)));
+       EM_ASM(
+           {
+@@ -178,8 +191,6 @@ std::optional<std::string> GlslToWgsl(ShaderStage stage, std::string_view glsl)
+           },
+           static_cast<int>(stage), body.c_str());
+     }
+-    if (s_last_xlat_error.empty())
+-      s_last_xlat_error = "glslang-fail stage=" + std::to_string(static_cast<int>(stage));
+     return std::nullopt;
+   }
+ 
+@@ -188,17 +199,32 @@ std::optional<std::string> GlslToWgsl(ShaderStage stage, std::string_view glsl)
+   {
+     // §28cx: capture the Naga error FIRST (valid until the next naga call) for
+     // the on-screen summary, before the disasm/spvtools calls below.
+-    if (s_last_xlat_error.empty())
++    const char* ne = naga_last_error();
++    const std::string naga_err = ne && *ne ? std::string(ne) : std::string("<null>");
++    bool should_log_naga = false;
++    bool should_disasm = false;
+     {
+-      const char* ne = naga_last_error();
+-      s_last_xlat_error = std::string("naga[s") + std::to_string(static_cast<int>(stage)) +
+-                          "]: " + (ne && *ne ? ne : "<null>");
++      std::lock_guard lock(s_xlat_err_mutex);
++      if (s_last_xlat_error.empty())
++      {
++        s_last_xlat_error =
++            std::string("naga[s") + std::to_string(static_cast<int>(stage)) + "]: " + naga_err;
++      }
++      static int naga_dumps = 0;
++      if (naga_dumps < 5)
++      {
++        ++naga_dumps;
++        should_log_naga = true;
++      }
++      static bool disasm_done = false;
++      if (!disasm_done)
++      {
++        disasm_done = true;
++        should_disasm = true;
++      }
+     }
+-    static int naga_dumps = 0;
+-    if (naga_dumps < 5)
++    if (should_log_naga)
+     {
+-      ++naga_dumps;
+-      const char* nerr = naga_last_error();
+       EM_ASM(
+           {
+             if (typeof console !== 'undefined')
+@@ -207,17 +233,15 @@ std::optional<std::string> GlslToWgsl(ShaderStage stage, std::string_view glsl)
+                           ' :: ' + (UTF8ToString($2) || '<no err>'));
+           },
+           static_cast<int>(stage), static_cast<int>(spirv->code.size()),
+-          nerr ? nerr : "");
++          naga_err.c_str());
+     }
+     // Day-30 probe: disassemble the FIRST rejected shader so we can
+     // see exactly what defines/references the systematic "invalid id
+     // %14" (same id across many shaders ⇒ one common glslang
+     // construct Naga's spv frontend can't parse). One-shot, early
+     // section only — that's where the offending id lives.
+-    static bool disasm_done = false;
+-    if (!disasm_done)
++    if (should_disasm)
+     {
+-      disasm_done = true;
+       spvtools::SpirvTools tools(SPV_ENV_VULKAN_1_0);
+       std::string text;
+       if (tools.Disassemble(spirv->code, &text,
+diff --git a/Source/Core/VideoBackends/WebGPU/WebGPUShaderTranslator.h b/Source/Core/VideoBackends/WebGPU/WebGPUShaderTranslator.h
+index 18282a14c0..328800079b 100644
+--- a/Source/Core/VideoBackends/WebGPU/WebGPUShaderTranslator.h
++++ b/Source/Core/VideoBackends/WebGPU/WebGPUShaderTranslator.h
+@@ -56,5 +56,5 @@ std::optional<std::string> GlslToWgsl(ShaderStage stage, std::string_view glsl);
+ // §28cx: the FIRST shader-translation failure reason (glslang or Naga),
+ // captured for the on-screen [webgpu-shader] summary so the error survives the
+ // console flood. Empty if no failure yet.
+-const std::string& LastShaderTranslateError();
++std::string LastShaderTranslateError();
+ }  // namespace WebGPU
+diff --git a/Source/Core/VideoCommon/AbstractGfx.h b/Source/Core/VideoCommon/AbstractGfx.h
+index 3a3c72c684..7abeb8d7c0 100644
+--- a/Source/Core/VideoCommon/AbstractGfx.h
++++ b/Source/Core/VideoCommon/AbstractGfx.h
+@@ -123,6 +123,10 @@ public:
+   virtual std::unique_ptr<AbstractPipeline> CreatePipeline(const AbstractPipelineConfig& config,
+                                                            const void* cache_data = nullptr,
+                                                            size_t cache_data_length = 0) = 0;
++  // Called on the video thread after an asynchronously compiled pipeline is
++  // inserted into ShaderCache, allowing backends with deferred GPU-thread
++  // emission (such as WebGPU) to submit it eagerly before its first draw.
++  virtual void PrepareAsyncPipeline(const AbstractPipeline* pipeline) {}
+ 
+   AbstractFramebuffer* GetCurrentFramebuffer() const { return m_current_framebuffer; }
+ 
+diff --git a/Source/Core/VideoCommon/AsyncShaderCompiler.cpp b/Source/Core/VideoCommon/AsyncShaderCompiler.cpp
+index 60b861b464..47d6cfc954 100644
+--- a/Source/Core/VideoCommon/AsyncShaderCompiler.cpp
++++ b/Source/Core/VideoCommon/AsyncShaderCompiler.cpp
+@@ -11,6 +11,7 @@
+ 
+ #include "Core/Core.h"
+ #include "Core/System.h"
++#include "VideoCommon/VideoConfig.h"
+ 
+ namespace VideoCommon
+ {
+@@ -130,8 +131,11 @@ bool AsyncShaderCompiler::StartWorkerThreads(u32 num_worker_threads)
+     return true;
+ 
+ #ifdef __EMSCRIPTEN__
+-  // WebGL does not expose shared GL contexts, so shader work must compile synchronously.
+-  return true;
++  // WebGL does not expose shared GL contexts, so only backends that explicitly
++  // support background compilation (such as WebGPU's pure-CPU glslang+Naga path)
++  // spawn Emscripten pthread compiler workers.
++  if (!g_backend_info.bSupportsBackgroundCompiling)
++    return true;
+ #endif
+ 
+   for (u32 i = 0; i < num_worker_threads; i++)
+diff --git a/Source/Core/VideoCommon/ShaderCache.cpp b/Source/Core/VideoCommon/ShaderCache.cpp
+index d54946b093..ac4d22bdc0 100644
+--- a/Source/Core/VideoCommon/ShaderCache.cpp
++++ b/Source/Core/VideoCommon/ShaderCache.cpp
+@@ -765,6 +765,7 @@ const AbstractPipeline* ShaderCache::InsertGXPipeline(const GXPipelineUid& confi
+   if (!entry.first && pipeline)
+   {
+     entry.first = std::move(pipeline);
++    g_gfx->PrepareAsyncPipeline(entry.first.get());
+ 
+     if (g_ActiveConfig.bShaderCache)
+     {
+@@ -791,6 +792,7 @@ ShaderCache::InsertGXUberPipeline(const GXUberPipelineUid& config,
+   if (!entry.first && pipeline)
+   {
+     entry.first = std::move(pipeline);
++    g_gfx->PrepareAsyncPipeline(entry.first.get());
+ 
+     if (g_ActiveConfig.bShaderCache)
+     {
+diff --git a/Source/Core/VideoCommon/Spirv.cpp b/Source/Core/VideoCommon/Spirv.cpp
+index 9fcef18d13..e281f7b4ef 100644
+--- a/Source/Core/VideoCommon/Spirv.cpp
++++ b/Source/Core/VideoCommon/Spirv.cpp
+@@ -4,6 +4,7 @@
+ #include "VideoCommon/Spirv.h"
+ 
+ #include <fstream>
++#include <mutex>
+ 
+ #include <glslang/SPIRV/GlslangToSpv.h>
+ 
+@@ -19,7 +20,9 @@ namespace
+ {
+ bool InitializeGlslang()
+ {
++  static std::mutex s_glslang_init_mutex;
+   static bool glslang_initialized = false;
++  std::lock_guard lock(s_glslang_init_mutex);
+   if (glslang_initialized)
+     return true;
+ 

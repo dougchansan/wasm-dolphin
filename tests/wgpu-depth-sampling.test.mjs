@@ -53,7 +53,9 @@ function harness() {
     vpDiagDone: true,
     vpDiagBgTexByBinding: new Map(), vpDiagFinalCmp: new Map(), vpDiagPipeFinalDs: new Map(),
     REVZ_COMPARE_FLIP: false, REVZ_COMPARE_FLIP_ALL: false, DIAG_DEPTH_ALWAYS: false,
-    webGpuPcfg: { ok: 0, fail: 0 }, recordRendererError: (...args) => errors.push(args),
+    WGPU_PIPELINE_PENDING: Symbol("wgpu-pipeline-pending"),
+    webGpuPcfg: { ok: 0, fail: 0, asyncPending: 0, asyncSkip: 0 },
+    recordRendererError: (...args) => errors.push(args),
     wgpuConsumerStateCacheEnabled: false,
     webGpuExecStats: { setPipe: 0, missPipe: 0, setBg: 0, missBg: 0 },
     frameCapPush() {}, frameCapActive: () => false, WGPU_DYN_OFF_SCRATCH: new Uint32Array(4),
@@ -89,7 +91,7 @@ function harness() {
   function run(commands) {
     context.commands = commands.map((command) => new Uint32Array(command));
     return vm.runInContext(`(() => {
-      let passHasPipe = false, passNeedsVertexBuffer = false, dtLastPipe = null;
+      let passHasPipe = false, passPipePending = false, passNeedsVertexBuffer = false, dtLastPipe = null;
       let passSamplingKey = "0/0";
       const passColorFmt = "rgba8unorm", passDepthFmt = null, passFbId = 77;
       const bgValid = [false, false, false], dtLastBg = [null, null, null];

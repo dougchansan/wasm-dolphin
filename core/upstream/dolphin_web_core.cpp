@@ -633,16 +633,17 @@ void EnsureRuntime()
   // default Auto, the WebGPU presenter letterboxed a widescreen game into its
   // 4:3 backbuffer, which the 16:9 frame then stretched: bars plus distortion.
   Config::SetBase(Config::GFX_ASPECT_RATIO, AspectMode::Stretch);
-  // §28cx: ubershaders DISCRIMINATOR (May-30). The UBO const-index fix made the
-  // uber pixel shaders translate (fail 27->0) and 7195 draws execute, but the EFB
-  // is still all-zero (nz=0/max=0) => draws write nothing. Flip WebGPU back to
-  // specialized (Synchronous) to isolate: specialized shaders translate fine and
-  // previously got "characters appear" — if the EFB goes non-black here, the
-  // black is uber-specific (alpha-test discard / bpmem-konst UBO not uploaded in
-  // uber mode); if still black, it's a deeper scene-pass write issue.
+  // Compile specialized GX shaders asynchronously on dedicated background
+  // pthreads in WebGPU mode (SetVideoBackend("WebGPU-Real") sets
+  // s_video_backend = "WebGPU") so glslang + Naga translation never stalls
+  // the video pthread, FlushGpu(), CPU, or audio mixer during mid-game shader
+  // bursts. Utility/EFB/XFB shaders stay synchronous; non-WebGPU backends keep
+  // Synchronous + 0 compiler threads.
+  const bool async_webgpu_shaders = (s_video_backend == "WebGPU");
   Config::SetBase(Config::GFX_SHADER_COMPILATION_MODE,
-                  ShaderCompilationMode::Synchronous);
-  Config::SetBase(Config::GFX_SHADER_COMPILER_THREADS, 0);
+                  async_webgpu_shaders ? ShaderCompilationMode::AsynchronousSkipRendering
+                                       : ShaderCompilationMode::Synchronous);
+  Config::SetBase(Config::GFX_SHADER_COMPILER_THREADS, async_webgpu_shaders ? 2 : 0);
   Config::SetBase(Config::GFX_SHADER_PRECOMPILER_THREADS, 0);
   VideoBackendBase::ActivateBackend(s_video_backend);
 
