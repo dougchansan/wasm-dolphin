@@ -3,8 +3,8 @@
   "normalization": "git-blob-lf",
   "root": {
     "baseCommit": "e22551eae1c84a7e4d0b6a5c519ef4ed4ef69df1",
-    "resultTree": "559e4d8488970a2663119a3af4a937cb4a60c82f",
-    "changedPathCount": 114,
+    "resultTree": "2ec15dae1a4a06a86abb6abf1e58e5acb11822f5",
+    "changedPathCount": 115,
     "records": [
       {
         "path": "CMakeLists.txt",
@@ -113,6 +113,15 @@
         "resultBlob": "7e6264c0692d48d294bfe4209351a1e805448046",
         "size": 1306,
         "sha256": "9149c8f784e1b8b07ec64897dd52dead84e16f6c682c29ea9779deb6217a0197"
+      },
+      {
+        "path": "Source/Core/Common/Hash.cpp",
+        "status": "M",
+        "mode": "100644",
+        "baseBlob": "a3984745f549141f513e784f4d18f047d21e7ec0",
+        "resultBlob": "fb5cd89bf485f35c9690d3ef085dc33d36d80771",
+        "size": 12768,
+        "sha256": "966ff2246c3dfcedf0185fff5035d3cecd23ba9a30c9347caced6a335862d25a"
       },
       {
         "path": "Source/Core/Common/MemoryUtil.cpp",
@@ -1068,5 +1077,5 @@
       ]
     }
   ],
-  "contentSha256": "4f6306ba02509eda4529c78f6b4180ac8a479012805afc1cd7b4a348b62d4e5a"
+  "contentSha256": "9eedee0d9c8dc7b14c01bdbfe4023c4aead24a83e1a13104a980c1c4fad77d87"
 }

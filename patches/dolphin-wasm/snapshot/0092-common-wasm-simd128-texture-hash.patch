@@ -1,0 +1,139 @@
+diff --git a/Source/Core/Common/Hash.cpp b/Source/Core/Common/Hash.cpp
+--- a/Source/Core/Common/Hash.cpp
++++ b/Source/Core/Common/Hash.cpp
+@@ -18,6 +18,8 @@
+ #else
+ #include <arm_acle.h>
+ #endif
++#elif defined(__wasm_simd128__)
++#include <wasm_simd128.h>
+ #endif
+ 
+ namespace Common
+@@ -397,6 +399,108 @@
+   return h[0] + (h[1] << 10) + (h[2] << 21) + (h[3] << 32);
+ }
+ 
++#elif defined(__wasm_simd128__)
++
++static inline u64 MixHash64Final(u64 k)
++{
++  k ^= k >> 33;
++  k *= 0xff51afd7ed558ccdu;
++  k ^= k >> 33;
++  k *= 0xc4ceb9fe1a85ec53u;
++  k ^= k >> 33;
++  return k;
++}
++
++static u64 GetHash64_WasmSimd128(const u8* src, u32 len, u32 samples)
++{
++  // When sparse sampling is requested and skips blocks, preserve the sampled
++  // path (at most `samples` iterations). For full hashing (`samples == 0`) or
++  // small textures where sampling would visit every block, hash 64 bytes per
++  // iteration using four independent WASM SIMD128 accumulators.
++  if (samples != 0 && (len / 8) > samples)
++    return GetMurmurHash3(src, len, samples);
++
++  const v128_t prime1 = wasm_i32x4_splat(static_cast<int32_t>(0x9e3779b1u));
++  const v128_t prime2 = wasm_i32x4_splat(static_cast<int32_t>(0x85ebca77u));
++
++  v128_t acc0 = wasm_i32x4_make(static_cast<int32_t>(0x9e3779b1u ^ len),
++                                static_cast<int32_t>(0x85ebca77u),
++                                static_cast<int32_t>(0xc2b2ae3du),
++                                static_cast<int32_t>(0x27d4eb2fu));
++  v128_t acc1 = wasm_i32x4_make(static_cast<int32_t>(0x165667b1u),
++                                static_cast<int32_t>(0xd6e8feb9u),
++                                static_cast<int32_t>(0xa5a3564fu),
++                                static_cast<int32_t>(0x7f4a7c15u));
++  v128_t acc2 = wasm_i32x4_make(static_cast<int32_t>(0x632be59bu),
++                                static_cast<int32_t>(0xb492b66fu),
++                                static_cast<int32_t>(0x94d049bbu),
++                                static_cast<int32_t>(0xbf58476du));
++  v128_t acc3 = wasm_i32x4_make(static_cast<int32_t>(0x517cc1b7u),
++                                static_cast<int32_t>(0x2545f491u),
++                                static_cast<int32_t>(0x3c6ef373u),
++                                static_cast<int32_t>(0xbb67ae85u));
++
++  const u8* p = src;
++  const u8* const end64 = src + (len & ~63u);
++  while (p < end64)
++  {
++    acc0 = wasm_i32x4_mul(wasm_v128_xor(acc0, wasm_v128_load(p + 0)), prime1);
++    acc0 = wasm_v128_xor(acc0, wasm_u32x4_shr(acc0, 13));
++    acc1 = wasm_i32x4_mul(wasm_v128_xor(acc1, wasm_v128_load(p + 16)), prime1);
++    acc1 = wasm_v128_xor(acc1, wasm_u32x4_shr(acc1, 13));
++    acc2 = wasm_i32x4_mul(wasm_v128_xor(acc2, wasm_v128_load(p + 32)), prime1);
++    acc2 = wasm_v128_xor(acc2, wasm_u32x4_shr(acc2, 13));
++    acc3 = wasm_i32x4_mul(wasm_v128_xor(acc3, wasm_v128_load(p + 48)), prime1);
++    acc3 = wasm_v128_xor(acc3, wasm_u32x4_shr(acc3, 13));
++    p += 64;
++  }
++
++  const u8* const end16 = src + (len & ~15u);
++  while (p < end16)
++  {
++    acc0 = wasm_i32x4_mul(wasm_v128_xor(acc0, wasm_v128_load(p)), prime2);
++    acc0 = wasm_v128_xor(acc0, wasm_u32x4_shr(acc0, 13));
++    p += 16;
++  }
++
++  u64 h1 = static_cast<u64>(len) * 0x9e3779b185ebca87u;
++  u64 h2 = 0xc2b2ae3d27d4eb4fu ^ static_cast<u64>(len);
++  const auto mix_lane = [&](u64 lane_val, u64 key) {
++    h1 = MixHash64Final(h1 ^ (lane_val * key));
++    h2 = std::rotl(h2 + h1, 27) * 0x9e3779b185ebca87u;
++  };
++  mix_lane(wasm_u64x2_extract_lane(acc0, 0), 0x9e3779b185ebca87u);
++  mix_lane(wasm_u64x2_extract_lane(acc0, 1), 0xc2b2ae3d27d4eb4fu);
++  mix_lane(wasm_u64x2_extract_lane(acc1, 0), 0x165667b19e3779f9u);
++  mix_lane(wasm_u64x2_extract_lane(acc1, 1), 0x85ebca77c2b2ae63u);
++  mix_lane(wasm_u64x2_extract_lane(acc2, 0), 0x27d4eb2f165667c5u);
++  mix_lane(wasm_u64x2_extract_lane(acc2, 1), 0xd6e8feb86659fd93u);
++  mix_lane(wasm_u64x2_extract_lane(acc3, 0), 0xa5a3564e27f8862du);
++  mix_lane(wasm_u64x2_extract_lane(acc3, 1), 0xbf58476d1ce4e5b9u);
++
++  const u32 rem = static_cast<u32>((src + len) - p);
++  if (rem > 0)
++  {
++    u64 t0 = 0;
++    u64 t1 = 0;
++    if (rem >= 8)
++    {
++      std::memcpy(&t0, p, 8);
++      if (rem > 8)
++        std::memcpy(&t1, p + 8, rem - 8);
++    }
++    else
++    {
++      std::memcpy(&t0, p, rem);
++    }
++    mix_lane(t0, 0x94d049bb133111ebu);
++    if (rem > 8)
++      mix_lane(t1, 0x369dea0f31a53f85u);
++  }
++
++  return MixHash64Final(h1 ^ h2);
++}
++
+ #endif
+ 
+ using TextureHashFunction = u64 (*)(const u8* src, u32 len, u32 samples);
+@@ -405,6 +509,9 @@
+ 
+ static u64 SetHash64Function(const u8* src, u32 len, u32 samples)
+ {
++#if defined(__wasm_simd128__)
++  s_texture_hash_func = &GetHash64_WasmSimd128;
++#else
+   if (cpu_info.bCRC32)
+   {
+ #if defined(_M_X86_64)
+@@ -417,6 +524,7 @@
+   {
+     s_texture_hash_func = &GetMurmurHash3;
+   }
++#endif
+   return s_texture_hash_func(src, len, samples);
+ }
+ 
