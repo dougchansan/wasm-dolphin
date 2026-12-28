@@ -618,7 +618,14 @@ void EnsureRuntime()
   // to ~132 per minute and the present-interval spread from 3.1 to 2.3 ms.
   Config::SetBase(Config::MAIN_RUSH_FRAME_PRESENTATION, false);
   Config::SetBase(Config::MAIN_SMOOTH_EARLY_PRESENTATION, true);
-  Config::SetBase(Config::MAIN_SYNC_ON_SKIP_IDLE, false);
+  // Restore upstream Dolphin's SyncOnSkipIdle default on hardware backends:
+  // in dual-core mode, skipping a PowerPC idle loop without flushing the GPU
+  // FIFO lets VI advance past in-flight draw work (causing missed VBlanks and
+  // duplicate-XFB frame drops even while emulated speed reads 100%). Keep it
+  // off on the Software Renderer so CPU idle loops do not stall waiting on
+  // slow software rasterisation.
+  Config::SetBase(Config::MAIN_SYNC_ON_SKIP_IDLE,
+                  s_video_backend != "Software Renderer");
   Config::SetBase(Config::MAIN_ACCURATE_FMADDS, false);
   Config::SetBase(Config::MAIN_ENABLE_CHEATS, false);
   Config::SetBase(Config::MAIN_OSD_MESSAGES, false);

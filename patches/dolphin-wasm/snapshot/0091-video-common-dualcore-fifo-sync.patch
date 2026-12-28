@@ -1,0 +1,70 @@
+diff --git a/Source/Core/VideoCommon/CommandProcessor.cpp b/Source/Core/VideoCommon/CommandProcessor.cpp
+--- a/Source/Core/VideoCommon/CommandProcessor.cpp
++++ b/Source/Core/VideoCommon/CommandProcessor.cpp
+@@ -211,7 +211,8 @@
+                    UCPCtrlReg tmp(val & 0x3F);
+                    cp.m_cp_ctrl_reg.Hex = tmp.Hex;
+                    cp.SetCpControlRegister();
+-                   system_.GetFifo().RunGpu();
++                   if (cp.m_cp_ctrl_reg.GPReadEnable)
++                     system_.GetFifo().RunGpu();
+                  }));
+ 
+   mmio->Register(base | CLEAR_REGISTER, MMIO::Constant<u16>(0),
+@@ -299,7 +300,8 @@
+                    auto& fifo_ = system_.GetCommandProcessor().GetFifo();
+                    system_.GetFifo().SyncGPUForRegisterAccess();
+                    WriteHigh(fifo_.CPReadWriteDistance, val & WMASK_HI_RESTRICT);
+-                   system_.GetFifo().RunGpu();
++                   if (fifo_.bFF_GPReadEnable.load(std::memory_order_relaxed))
++                     system_.GetFifo().RunGpu();
+                  }));
+ 
+   mmio->Register(
+@@ -633,16 +635,32 @@
+ void CommandProcessorManager::SetCpControlRegister()
+ {
+   // Just before disabling reads, give the GPU a chance to catch up.
+-  if (m_fifo.bFF_GPReadEnable.load(std::memory_order_relaxed) && !m_cp_ctrl_reg.GPReadEnable)
++  const bool disabling_gp_read =
++      m_fifo.bFF_GPReadEnable.load(std::memory_order_relaxed) && !m_cp_ctrl_reg.GPReadEnable;
++  if (disabling_gp_read)
+   {
+     m_system.GetFifo().SyncGPUForRegisterAccess();
+   }
+-  m_fifo.bFF_GPReadEnable.store(m_cp_ctrl_reg.GPReadEnable, std::memory_order_relaxed);
++  // Publish GPReadEnable with seq_cst so it participates in the same total
++  // order as BlockingLoop::m_running_state (including Wakeup()'s load-only
++  // STATE_NEED_EXECUTION fast path on weakly-ordered architectures).
++  m_fifo.bFF_GPReadEnable.store(m_cp_ctrl_reg.GPReadEnable, std::memory_order_seq_cst);
+   m_fifo.bFF_BPInt.store(m_cp_ctrl_reg.BPInt, std::memory_order_relaxed);
+   m_fifo.bFF_BPEnable.store(m_cp_ctrl_reg.BPEnable, std::memory_order_relaxed);
+   m_fifo.bFF_HiWatermarkInt.store(m_cp_ctrl_reg.FifoOverflowIntEnable, std::memory_order_relaxed);
+   m_fifo.bFF_LoWatermarkInt.store(m_cp_ctrl_reg.FifoUnderflowIntEnable, std::memory_order_relaxed);
+   m_fifo.bFF_GPLinkEnable.store(m_cp_ctrl_reg.GPLinkEnable, std::memory_order_relaxed);
++  if (disabling_gp_read && m_system.IsDualCoreMode() &&
++      !m_system.GetFifo().UseDeterministicGPUThread())
++  {
++    // Wake and flush the GPU BlockingLoop so any in-flight RunGpuLoop chunk
++    // (including while busy-looping in STATE_DONE or active in
++    // STATE_NEED_EXECUTION) observes bFF_GPReadEnable == 0 and completes its
++    // CPReadPointer / CPReadWriteDistance writeback before FIFO registers
++    // are reprogrammed.
++    m_system.GetFifo().RunGpu();
++    m_system.GetFifo().FlushGpu();
++  }
+ 
+   DEBUG_LOG_FMT(COMMANDPROCESSOR, "\t GPREAD {} | BP {} | Int {} | OvF {} | UndF {} | LINK {}",
+                 m_fifo.bFF_GPReadEnable.load(std::memory_order_relaxed) ? "ON" : "OFF",
+diff --git a/Source/Core/VideoCommon/Fifo.cpp b/Source/Core/VideoCommon/Fifo.cpp
+--- a/Source/Core/VideoCommon/Fifo.cpp
++++ b/Source/Core/VideoCommon/Fifo.cpp
+@@ -382,7 +382,7 @@
+ 
+           // check if we are able to run this buffer
+           while (!command_processor.IsInterruptWaiting() &&
+-                 fifo.bFF_GPReadEnable.load(std::memory_order_relaxed) &&
++                 fifo.bFF_GPReadEnable.load(std::memory_order_seq_cst) &&
+                  fifo.CPReadWriteDistance.load(std::memory_order_relaxed) &&
+                  !AtBreakpoint(m_system))
+           {

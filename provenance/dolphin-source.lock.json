@@ -25,7 +25,7 @@
       "commit": "01e0577914a75a2569c846778c2f93aa8e6feddd"
     }
   },
-  "patchSeriesSha256": "f8c2d44550afb8717a157dade217b2f51ee9e75d157dfaafd4a4c732e8175b0e",
+  "patchSeriesSha256": "b7143eaaa5b103c93f568cb6e4c64896307f9b4b7692f80cff8571d078240d92",
   "patches": [
     {
       "order": 1,
@@ -725,6 +725,14 @@
     },
     {
       "order": 88,
+      "cwd": ".",
+      "hashMode": "lf-normalized",
+      "path": "patches/dolphin-wasm/snapshot/0091-video-common-dualcore-fifo-sync.patch",
+      "size": 3678,
+      "sha256": "23de32bc3671f362048fd3b1d2e4d43df9d04c8524c68906342ef3a25d468061"
+    },
+    {
+      "order": 89,
       "cwd": "Externals/SFML/SFML",
       "hashMode": "lf-normalized",
       "path": "patches/dolphin-wasm/submodules/0001-sfml-emscripten-config.patch",
@@ -732,7 +740,7 @@
       "sha256": "f82197a21fe982ad83f6ee7bbf5a03839b1cebd4d64da3eab11263842bf61d89"
     },
     {
-      "order": 89,
+      "order": 90,
       "cwd": "Externals/xxhash/xxHash",
       "hashMode": "lf-normalized",
       "path": "patches/dolphin-wasm/submodules/0002-xxhash-wasm-simd-scalar.patch",

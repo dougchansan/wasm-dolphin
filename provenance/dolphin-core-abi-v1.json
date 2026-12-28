@@ -38,8 +38,8 @@
     {
       "path": "core/upstream/dolphin_web_core.cpp",
       "hashMode": "lf-normalized",
-      "size": 45580,
-      "sha256": "6f3cb032272e20df47c5f425b83a7ae2fad7097e84339a2808b1447a65301fde"
+      "size": 46053,
+      "sha256": "110d147d0646a69e1798610c260e2f659ae63962e9579fae64228a306a46c1cf"
     },
     {
       "path": "src/app.js",
