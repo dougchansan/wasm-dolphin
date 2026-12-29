@@ -16,6 +16,7 @@ test("blur releases held keyboard buttons without requiring keyup", () => {
   const windowHandlers = new Map();
   const snapshots = [];
   runInNewContext(wireKeyboard + "\nwireKeyboard()", {
+    wiiActive: () => false,
     keyboardPressed: keys,
     touchPressed: touch,
     gamepadPressed: gamepad,
@@ -64,4 +65,35 @@ test("blur releases held keyboard buttons without requiring keyup", () => {
   pressW();
   windowHandlers.get("blur")();
   assert.deepEqual(snapshots.at(-1), { source: "Touch", pressed: ["A"] });
+});
+
+test("blur releases held Wii Remote keys and mouse buttons", () => {
+  const keys = new Set();
+  const mouse = new Set();
+  const documentHandlers = new Map();
+  const windowHandlers = new Map();
+  const snapshots = [];
+  runInNewContext(wireKeyboard + "\nwireKeyboard()", {
+    wiiActive: () => true,
+    wiiLayout: "nunchuk",
+    wiiKeyboardPressed: keys,
+    wiiMousePressed: mouse,
+    keyboardPressed: new Set(),
+    document: { addEventListener(type, fn) { documentHandlers.set(type, fn); } },
+    window: { addEventListener(type, fn) { windowHandlers.set(type, fn); } },
+    resolveWiiKey(layout, code) { return code === "KeyX" ? "A" : null; },
+    syncInput() { snapshots.push([...keys, ...mouse]); }
+  });
+
+  documentHandlers.get("keydown")({ code: "KeyX", repeat: false, preventDefault() {} });
+  mouse.add("B");
+  assert.deepEqual([...keys], ["A"]);
+  windowHandlers.get("blur")();
+  assert.deepEqual(snapshots.at(-1), []);
+  assert.equal(keys.size + mouse.size, 0);
+
+  // An idle blur should not send another input update.
+  const updates = snapshots.length;
+  windowHandlers.get("blur")();
+  assert.equal(snapshots.length, updates);
 });

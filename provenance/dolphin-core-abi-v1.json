@@ -44,8 +44,8 @@
     {
       "path": "src/app.js",
       "hashMode": "lf-normalized",
-      "size": 56501,
-      "sha256": "d48c5379db62fa6c27fce61fc7fe735cfa687f1a9f41972c7ce8018e0209e9c9"
+      "size": 56751,
+      "sha256": "08e60787c918ffa829f57104ddc9c22c02f9d1d5de85277da00e0a9050f75a3f"
     },
     {
       "path": "src/audio.js",
@@ -332,14 +332,14 @@
     {
       "path": "src/wii-input.js",
       "hashMode": "lf-normalized",
-      "size": 11103,
-      "sha256": "84d2f0eb811814ac8f6eb1017946c78c6d37f592585ca33aeb3bb127e4e949b7"
+      "size": 11680,
+      "sha256": "e295df6bff1654e52480594ed9e8aea4485a15d19b91835f1a613e2bf680e6e3"
     },
     {
       "path": "src/wiimote-hid.js",
       "hashMode": "lf-normalized",
-      "size": 6717,
-      "sha256": "3f160ad015b1b7acc3d2c637cb377e12bada93afb472a01247286e3c873cf5d8"
+      "size": 6531,
+      "sha256": "4114d03107abc8500f4c1cc4543257183ea30676ad306aaac57dd9773703e0ed"
     }
   ],
   "memoryContract": {

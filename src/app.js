@@ -19,6 +19,7 @@ import {
   WII_LAYOUTS,
   WiiPointer,
   buildWiiInputState,
+  defaultWiiLayout,
   readWiiGamepad,
   resolveWiiKey
 } from "./wii-input.js";
@@ -1018,6 +1019,14 @@ function wireKeyboard() {
   });
 
   window.addEventListener("blur", () => {
+    if (wiiActive()) {
+      if (wiiKeyboardPressed.size || wiiMousePressed.size) {
+        wiiKeyboardPressed.clear();
+        wiiMousePressed.clear();
+        syncInput("Keyboard");
+      }
+      return;
+    }
     if (keyboardPressed.size) {
       keyboardPressed.clear();
       syncInput(gamepadPressed.size ? "Gamepad" : touchPressed.size ? "Touch" : "Keyboard");
@@ -1362,7 +1371,7 @@ function updateWiiControls(game) {
   wiiGameId = game.gameId || null;
   let saved = null;
   try { saved = localStorage.getItem(wiiLayoutKey()); } catch {}
-  setWiiLayout(saved || "nunchuk");
+  setWiiLayout(saved || defaultWiiLayout(wiiGameId));
   wiimoteHid?.syncCore();
 }
 

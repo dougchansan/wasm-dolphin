@@ -50,6 +50,20 @@ export const WII_LAYOUTS = Object.freeze({
   gamecube: { label: "GameCube controller", extension: 0, sideways: false, pointer: false }
 });
 
+// Wii games that take a GameCube pad keep it as their default, as before Wii
+// Remote support: their save states were made with the pad plugged in and stop
+// on "communication interrupted" without it. Matched by the first three
+// characters of the game ID, which are the same in every region.
+const GAMECUBE_PAD_GAMES = new Set([
+  "RMC", // Mario Kart Wii
+  "RSB", // Super Smash Bros. Brawl
+  "RFE" // Fire Emblem: Radiant Dawn
+]);
+
+export function defaultWiiLayout(gameId) {
+  return GAMECUBE_PAD_GAMES.has(String(gameId ?? "").slice(0, 3)) ? "gamecube" : "nunchuk";
+}
+
 // Keyboard: event.code -> Wii button name, per layout.
 const KEYS_POINTING = {
   KeyX: "A",

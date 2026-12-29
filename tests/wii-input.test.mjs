@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import test from 'node:test';
 
 const root = new URL('../', import.meta.url);
-const { WII_BITS, WII_LAYOUTS, WiiPointer, buildWiiInputState, readWiiGamepad, resolveWiiKey } =
+const { WII_BITS, WII_LAYOUTS, WiiPointer, buildWiiInputState, defaultWiiLayout, readWiiGamepad, resolveWiiKey } =
   await import(new URL('src/wii-input.js', root));
 
 // The C++ side of the contract.
@@ -79,4 +79,12 @@ test('gamepad pointer integrates and recentres', () => {
   assert.ok(p.x > 0 && p.visible);
   p.stepStick({ x: 0, y: 0 }, true, 1060);
   assert.equal(p.x, 0);
+});
+
+test('games that take a GameCube pad keep it by default', () => {
+  assert.equal(defaultWiiLayout('RMCE01'), 'gamecube');
+  assert.equal(defaultWiiLayout('RMCP01'), 'gamecube');
+  assert.equal(defaultWiiLayout('RSPE01'), 'nunchuk');
+  assert.equal(defaultWiiLayout(null), 'nunchuk');
+  assert.ok(WII_LAYOUTS[defaultWiiLayout('RMCE01')]);
 });

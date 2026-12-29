@@ -180,10 +180,4 @@ export class WiimoteHidBridge {
       this.release(device);
     }
   }
-
-  // Re-announce after the core restarts (a new worker starts empty).
-  reattachAll() {
-    for (const [, entry] of this.entries) entry.attachedInCore = false;
-    this.syncCore();
-  }
 }

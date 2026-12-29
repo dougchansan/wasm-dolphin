@@ -28,7 +28,9 @@ When a Wii disc mounts, a bar appears above the player:
 | Classic Controller | X/Z = a/b · C/V = x/y · Q/E = L/R · F/R = ZL/ZR · WASD / IJKL sticks | by position (Pro layout) |
 | GameCube controller | the normal GameCube controls, for Wii games that support the pad | |
 
-Layouts are remembered per game ID. **Use real Wii Remotes** opens Chrome's
+Mario Kart Wii, Super Smash Bros. Brawl and Fire Emblem: Radiant Dawn start on
+the GameCube controller instead, because existing save states for them were made
+with the pad plugged in. Layouts are remembered per game ID. **Use real Wii Remotes** opens Chrome's
 WebHID picker. A DolphinBar has to be in mode 4, and then you press 1+2 on each
 remote. The first remote found becomes player 1, the next player 2, and so on.
 When a remote leaves, its player slot goes back to the emulated remote (player
