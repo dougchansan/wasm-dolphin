@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -22,9 +22,16 @@ export function gitBuffer(cwd, ...args) {
 export function initializeRepository(directory) {
   mkdirSync(directory, { recursive: true });
   git(directory, "init", "--quiet");
-  git(directory, "config", "user.email", "provenance-test@example.invalid");
-  git(directory, "config", "user.name", "Provenance Test");
-  git(directory, "config", "core.autocrlf", "false");
+  // Starting git is most of what these tests cost, about 50 ms a time on
+  // Windows, so write the settings in one go.
+  appendFileSync(join(directory, ".git/config"), [
+    "[user]",
+    "\temail = provenance-test@example.invalid",
+    "\tname = Provenance Test",
+    "[core]",
+    "\tautocrlf = false",
+    ""
+  ].join("\n"));
 }
 
 export function commitFile(directory, name, contents, message) {
@@ -76,31 +83,37 @@ export function writeMinimalLock(root, { repository, commit }) {
   );
 }
 
-export function treeEntry(directory, revision, path) {
-  const output = git(directory, "ls-tree", revision, "--", path);
-  if (!output) {
-    return null;
-  }
-  const match = output.match(/^(\d{6})\s+blob\s+([0-9a-f]{40})\t/);
-  assert.ok(match, `expected blob entry for ${path}`);
-  return { mode: match[1], blob: match[2] };
+// Records for staged paths, given as [path, status] pairs in sorted order. Git
+// supplies the modes, base blobs and contents, so they don't rest on the code
+// under test.
+export function stagedRecords(directory, baseCommit, entries) {
+  const paths = entries.map(([path]) => path);
+  const index = blobEntries(git(directory, "ls-files", "--stage", "--", ...paths),
+    /^(\d{6}) ([0-9a-f]{40}) \d\t(.+)$/);
+  const base = blobEntries(git(directory, "ls-tree", baseCommit, "--", ...paths),
+    /^(\d{6}) blob ([0-9a-f]{40})\t(.+)$/);
+  return entries.map(([path, status]) => {
+    const staged = index.get(path);
+    assert.ok(staged, `expected staged entry for ${path}`);
+    const bytes = gitBuffer(directory, "cat-file", "blob", staged.blob);
+    return {
+      path,
+      status,
+      mode: staged.mode,
+      baseBlob: base.get(path)?.blob ?? null,
+      resultBlob: gitBlobSha(bytes),
+      size: bytes.length,
+      sha256: sha256Bytes(bytes)
+    };
+  });
 }
 
-export function stagedRecord(directory, baseCommit, path, status) {
-  const staged = git(directory, "ls-files", "--stage", "--", path);
-  const match = staged.match(/^(\d{6}) ([0-9a-f]{40}) \d\t/);
-  assert.ok(match, `expected staged entry for ${path}`);
-  const bytes = gitBuffer(directory, "cat-file", "blob", match[2]);
-  const base = treeEntry(directory, baseCommit, path);
-  return {
-    path,
-    status,
-    mode: match[1],
-    baseBlob: base?.blob ?? null,
-    resultBlob: gitBlobSha(bytes),
-    size: bytes.length,
-    sha256: sha256Bytes(bytes)
-  };
+function blobEntries(output, pattern) {
+  return new Map(output.split("\n").filter(Boolean).map((line) => {
+    const match = line.match(pattern);
+    assert.ok(match, `expected a blob entry, got ${line}`);
+    return [match[3], { mode: match[1], blob: match[2] }];
+  }));
 }
 
 export function snapshotDigest(snapshot) {
@@ -122,9 +135,9 @@ export function createLockedPatchFixture() {
   git(dolphin, "commit", "--quiet", "-m", "root base");
   const rootBase = git(dolphin, "rev-parse", "HEAD");
 
-  writeFileSync(join(submodule, "sub.txt"), "sub snapshot\n");
+  writeSnapshotFiles({ dolphin, submodule });
   git(submodule, "add", "sub.txt");
-  const submoduleRecord = stagedRecord(submodule, submoduleBase, "sub.txt", "M");
+  const submoduleRecords = stagedRecords(submodule, submoduleBase, [["sub.txt", "M"]]);
   const submoduleTree = git(submodule, "write-tree");
   const submodulePatch = execFileSync(
     "git",
@@ -133,13 +146,8 @@ export function createLockedPatchFixture() {
   );
   git(submodule, "reset", "--hard", "--quiet", submoduleBase);
 
-  writeFileSync(join(dolphin, "root.txt"), "root snapshot\n");
-  writeFileSync(join(dolphin, "added.txt"), "added snapshot\n");
   git(dolphin, "add", "root.txt", "added.txt");
-  const rootRecords = [
-    stagedRecord(dolphin, rootBase, "added.txt", "A"),
-    stagedRecord(dolphin, rootBase, "root.txt", "M")
-  ];
+  const rootRecords = stagedRecords(dolphin, rootBase, [["added.txt", "A"], ["root.txt", "M"]]);
   const rootTree = git(dolphin, "write-tree");
   const rootPatch = execFileSync(
     "git",
@@ -191,7 +199,7 @@ export function createLockedPatchFixture() {
       cwd: "deps/sub",
       baseCommit: submoduleBase,
       resultTree: submoduleTree,
-      records: [submoduleRecord]
+      records: submoduleRecords
     }]
   };
   snapshot.contentSha256 = snapshotDigest(snapshot);
@@ -202,6 +210,13 @@ export function createLockedPatchFixture() {
     `${JSON.stringify(snapshot, null, 2)}\n`
   );
   return { root, dolphin, submodule, snapshot };
+}
+
+// Leaves the files as the locked patches do, without running them.
+export function writeSnapshotFiles({ dolphin, submodule }) {
+  writeFileSync(join(dolphin, "root.txt"), "root snapshot\n");
+  writeFileSync(join(dolphin, "added.txt"), "added snapshot\n");
+  writeFileSync(join(submodule, "sub.txt"), "sub snapshot\n");
 }
 
 export function createDependentLockedPatchFixture() {
@@ -225,7 +240,7 @@ export function createDependentLockedPatchFixture() {
     { cwd: dolphin, encoding: "utf8" }
   );
   git(dolphin, "add", "chain.txt");
-  const rootRecord = stagedRecord(dolphin, baseCommit, "chain.txt", "M");
+  const records = stagedRecords(dolphin, baseCommit, [["chain.txt", "M"]]);
   const resultTree = git(dolphin, "write-tree");
   git(dolphin, "reset", "--hard", "--quiet", baseCommit);
 
@@ -254,7 +269,7 @@ export function createDependentLockedPatchFixture() {
       baseCommit,
       resultTree,
       changedPathCount: 1,
-      records: [rootRecord]
+      records
     },
     submodules: []
   };
