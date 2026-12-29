@@ -60,6 +60,7 @@ test("WASM SIMD128 texture hash patch preserves sparse sampling and dispatches u
   assert.match(patch, /static u64 GetHash64_WasmSimd128\(const u8\* src, u32 len, u32 samples\)/);
   assert.match(patch, /if \(samples != 0 && \(len \/ 8\) > samples\)\r?\n\+\s*return GetMurmurHash3\(src, len, samples\);/);
   assert.match(patch, /wasm_v128_load\(p \+ 48\)/);
+  assert.match(patch, /if \(len >= 1024\)\r?\n\+\s*return GetHash64_WasmSimd128Wide\(src, len\);/);
   assert.match(patch, /#if defined\(__wasm_simd128__\)\r?\n\+\s*s_texture_hash_func = &GetHash64_WasmSimd128;/);
 
   const hashCppPath = join(root, "vendor", "dolphin", "Source", "Core", "Common", "Hash.cpp");
@@ -254,7 +255,7 @@ static u64 GetMurmurHash3(const u8*, u32 len, u32 samples)
 
 ${body}
 
-static u8 g_buf[512];
+static u8 g_buf[4096];
 
 extern "C" {
 u8* get_buf() { return g_buf; }
@@ -277,7 +278,7 @@ u64 run_hash(u32 len, u32 samples) { return GetHash64_WasmSimd128(g_buf, len, sa
     const { instance } = await WebAssembly.instantiate(wasmBytes, {});
     const { memory, get_buf, get_murmur_calls, run_hash } = instance.exports;
     const ptr = get_buf();
-    const mem = new Uint8Array(memory.buffer, ptr, 512);
+    const mem = new Uint8Array(memory.buffer, ptr, 4096);
 
     // Determinism + uniqueness across lengths 0..160
     const seen = new Set();
@@ -297,6 +298,26 @@ u64 run_hash(u32 len, u32 samples) { return GetHash64_WasmSimd128(g_buf, len, sa
       assert.notEqual(run_hash(143, 0), base, `bit flip at byte ${i} did not change hash`);
       mem[i] ^= 1;
     }
+
+    // Long buffers take the eight-lane loop: 128B blocks, 16B blocks and the tail
+    // each change the hash, and so do the length and the order of two blocks.
+    for (let i = 0; i < 4096; i += 1) mem[i] = (i * 37 + (i >> 7) * 11 + 5) & 0xff;
+    const wide = run_hash(2015, 0);
+    for (let i = 0; i < 2015; i += 1) {
+      mem[i] ^= 1;
+      assert.notEqual(run_hash(2015, 0), wide, `bit flip at byte ${i} did not change the long hash`);
+      mem[i] ^= 1;
+    }
+    const longHashes = new Set();
+    for (let len = 1000; len <= 1300; len += 1) longHashes.add(run_hash(len, 0));
+    assert.equal(longHashes.size, 301);
+    const first = mem.slice(0, 128);
+    mem.copyWithin(0, 128, 256);
+    mem.set(first, 128);
+    assert.notEqual(run_hash(2015, 0), wide);
+    // Clearing a frame-sized run of zeros still depends on its length.
+    mem.fill(0);
+    assert.notEqual(run_hash(2048, 0), run_hash(4096, 0));
 
     // Sparse sampling delegates to GetMurmurHash3 when (len / 8) > samples
     assert.equal(get_murmur_calls(), 0);

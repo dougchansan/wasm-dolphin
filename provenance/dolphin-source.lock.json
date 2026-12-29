@@ -25,7 +25,7 @@
       "commit": "01e0577914a75a2569c846778c2f93aa8e6feddd"
     }
   },
-  "patchSeriesSha256": "4b978fb985e6dfe96cb20fc36910f5ed745263c4b67a5f1e480202e5b2ae124f",
+  "patchSeriesSha256": "6e66d117e75b43f0a66ec4ddd35657b7c39650539b7c5d7d8a31a7db8b5752bb",
   "patches": [
     {
       "order": 1,
@@ -736,8 +736,8 @@
       "cwd": ".",
       "hashMode": "lf-normalized",
       "path": "patches/dolphin-wasm/snapshot/0092-common-wasm-simd128-texture-hash.patch",
-      "size": 4929,
-      "sha256": "82d0ca062bb4088100fa0f0f317e5f0a4cd55fefd1d097ff6a9f0a8feb2a3d81"
+      "size": 7253,
+      "sha256": "2980de71c790dbeabe5dc01a617fd2df4cf2f571f1cf4ea2973a15d0ac555407"
     },
     {
       "order": 90,

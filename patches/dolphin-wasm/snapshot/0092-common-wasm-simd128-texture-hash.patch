@@ -10,7 +10,7 @@ diff --git a/Source/Core/Common/Hash.cpp b/Source/Core/Common/Hash.cpp
  #endif
  
  namespace Common
-@@ -397,6 +399,108 @@
+@@ -397,6 +399,167 @@ static u64 GetHash64_ARMv8_CRC32(const u8* src, u32 len, u32 samples)
    return h[0] + (h[1] << 10) + (h[2] << 21) + (h[3] << 32);
  }
  
@@ -26,6 +26,63 @@ diff --git a/Source/Core/Common/Hash.cpp b/Source/Core/Common/Hash.cpp
 +  return k;
 +}
 +
++// Full hash for long buffers, 128 bytes per pass. Every XFB copy (about 600 KB) is hashed in full,
++// one to three times a frame. Eight independent accumulators keep the multiplier busy where four
++// leave it waiting for the previous result.
++static u64 GetHash64_WasmSimd128Wide(const u8* src, u32 len)
++{
++  const v128_t prime = wasm_i32x4_splat(static_cast<int32_t>(0x9e3779b1u));
++  const auto start = [](u32 lane) {
++    const u32 k = lane * 0x165667b1u;
++    return wasm_i32x4_make(static_cast<int32_t>(0x9e3779b1u + k), static_cast<int32_t>(0x85ebca77u + k),
++                           static_cast<int32_t>(0xc2b2ae3du + k), static_cast<int32_t>(0x27d4eb2fu + k));
++  };
++  v128_t acc0 = start(0), acc1 = start(1), acc2 = start(2), acc3 = start(3);
++  v128_t acc4 = start(4), acc5 = start(5), acc6 = start(6), acc7 = start(7);
++
++  // Each step is a bijection of the accumulator, so a change to a single block always survives.
++  const auto step = [&prime](v128_t& acc, const u8* block) {
++    acc = wasm_i32x4_mul(wasm_v128_xor(acc, wasm_v128_load(block)), prime);
++    acc = wasm_v128_xor(acc, wasm_u32x4_shr(acc, 13));
++  };
++
++  const u8* p = src;
++  for (const u8* const end128 = src + (len & ~127u); p < end128; p += 128)
++  {
++    step(acc0, p + 0);
++    step(acc1, p + 16);
++    step(acc2, p + 32);
++    step(acc3, p + 48);
++    step(acc4, p + 64);
++    step(acc5, p + 80);
++    step(acc6, p + 96);
++    step(acc7, p + 112);
++  }
++  for (const u8* const end16 = src + (len & ~15u); p < end16; p += 16)
++    step(acc0, p);
++  if (const u32 rem = len & 15u)
++  {
++    u8 tail[16] = {};
++    std::memcpy(tail, p, rem);
++    step(acc1, tail);
++  }
++
++  u64 h = len;
++  const auto finish = [&h](const v128_t& acc) {
++    h = MixHash64Final(h ^ static_cast<u64>(wasm_u64x2_extract_lane(acc, 0)));
++    h = MixHash64Final(h ^ static_cast<u64>(wasm_u64x2_extract_lane(acc, 1)));
++  };
++  finish(acc0);
++  finish(acc1);
++  finish(acc2);
++  finish(acc3);
++  finish(acc4);
++  finish(acc5);
++  finish(acc6);
++  finish(acc7);
++  return h;
++}
++
 +static u64 GetHash64_WasmSimd128(const u8* src, u32 len, u32 samples)
 +{
 +  // When sparse sampling is requested and skips blocks, preserve the sampled
@@ -34,6 +91,8 @@ diff --git a/Source/Core/Common/Hash.cpp b/Source/Core/Common/Hash.cpp
 +  // iteration using four independent WASM SIMD128 accumulators.
 +  if (samples != 0 && (len / 8) > samples)
 +    return GetMurmurHash3(src, len, samples);
++  if (len >= 1024)
++    return GetHash64_WasmSimd128Wide(src, len);
 +
 +  const v128_t prime1 = wasm_i32x4_splat(static_cast<int32_t>(0x9e3779b1u));
 +  const v128_t prime2 = wasm_i32x4_splat(static_cast<int32_t>(0x85ebca77u));
@@ -119,7 +178,7 @@ diff --git a/Source/Core/Common/Hash.cpp b/Source/Core/Common/Hash.cpp
  #endif
  
  using TextureHashFunction = u64 (*)(const u8* src, u32 len, u32 samples);
-@@ -405,6 +509,9 @@
+@@ -405,6 +568,9 @@ static TextureHashFunction s_texture_hash_func = SetHash64Function;
  
  static u64 SetHash64Function(const u8* src, u32 len, u32 samples)
  {
@@ -129,7 +188,7 @@ diff --git a/Source/Core/Common/Hash.cpp b/Source/Core/Common/Hash.cpp
    if (cpu_info.bCRC32)
    {
  #if defined(_M_X86_64)
-@@ -417,6 +524,7 @@
+@@ -417,6 +583,7 @@ static u64 SetHash64Function(const u8* src, u32 len, u32 samples)
    {
      s_texture_hash_func = &GetMurmurHash3;
    }
