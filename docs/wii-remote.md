@@ -11,10 +11,8 @@ remote at all. This adds two ways to play them.
    player. It also works with a remote paired to the computer over Bluetooth.
    Raw HID reports pass straight through to Dolphin's own real-remote code.
 
-The committed core in `cores/dolphin/` is **not** rebuilt in this change. Until
-it is, the page hides the Wii controls, because it only shows them when the
-loaded core reports Wii Remote support. The four new exports are listed in
-`provenance/dolphin-core-abi-v1.json` under `sourceOnlyExportsPendingRebuild`.
+The committed core in `cores/dolphin/` includes this support. The page only shows
+the Wii controls when the loaded core reports it.
 
 ## Using it
 
@@ -103,9 +101,8 @@ build is **not** byte-identical to a locked one:
   the same CMake arguments as `tools/configure-upstream-wasm.mjs`
 
 It produced a 13 MB core with SHA-256 `c672ceac…fe4e`. The committed core is
-15 MB. I did not investigate the size difference, which is one more reason this
-change leaves the committed core alone and asks for a rebuild through the
-locked pipeline.
+15 MB. I did not investigate the size difference. That test core was not committed; the
+committed one was rebuilt later through the locked pipeline.
 
 ## Evidence
 
@@ -187,4 +184,5 @@ added as an opt-in flag; its default stays off, as before.
   every gamepad mapping in a game. These are unit-tested only.
 - **Other browsers:** Firefox and Safari have no WebHID, so the real-remote
   button is disabled there.
-- **Other titles:** any Wii title besides Wii Sports.
+- **Other titles:** Mario Kart Wii was checked later with the GameCube pad and a
+  simulated remote. No other Wii title besides Wii Sports was tried.
