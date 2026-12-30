@@ -38,6 +38,8 @@
 
 #ifdef __EMSCRIPTEN__
 extern "C" int DolphinWeb_FastSoftwareRaster();
+// dolphin_web_wiimote.h; absent from the metadata-only core.
+void DolphinWeb_SyncEmulatedWiimote(bool wii_mode) __attribute__((weak));
 #else
 static int DolphinWeb_FastSoftwareRaster()
 {
@@ -1108,6 +1110,8 @@ int DolphinWeb_GetPadStatus(int pad_num, GCPadStatus* status)
     const std::lock_guard<std::mutex> lock(s_input_state_mutex);
     input = s_input_state;
   }
+  if (DolphinWeb_SyncEmulatedWiimote)
+    DolphinWeb_SyncEmulatedWiimote((input.mask & WEB_WII_MODE) != 0);
 
   *status = {};
   if (input.mask & WEB_WII_MODE)

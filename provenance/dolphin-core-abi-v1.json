@@ -20,8 +20,8 @@
     {
       "path": "core/upstream/dolphin_web_discio.cpp",
       "hashMode": "lf-normalized",
-      "size": 45941,
-      "sha256": "238d03c362287becfb294e36c271683051e3d7df098e8a1bd2da729d42c2c55f"
+      "size": 46185,
+      "sha256": "5ca565ec46afedc10c806d3fe57d555dc6a633d6443c5cfed24955cca71b0512"
     },
     {
       "path": "core/upstream/dolphin_web_raster_profile.h",
@@ -326,8 +326,8 @@
     {
       "path": "core/upstream/dolphin_web_wiimote.h",
       "hashMode": "lf-normalized",
-      "size": 22335,
-      "sha256": "18a62cf28f714aeba1e2259f1c0ae8f1145fc358cebfe3dfa775934870a34e46"
+      "size": 23506,
+      "sha256": "c2ba2d7462871870fbd290fdc446fbe39ed92456c3f1fce4ff11b73134e731c8"
     },
     {
       "path": "src/wii-input.js",

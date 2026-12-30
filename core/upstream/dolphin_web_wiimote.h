@@ -53,7 +53,12 @@
 #include <vector>
 
 #include "Core/Config/WiimoteSettings.h"
+#include "Core/Core.h"
 #include "Core/HW/Wiimote.h"
+#include "Core/IOS/USB/Bluetooth/BTEmu.h"
+#include "Core/IOS/USB/Bluetooth/WiimoteDevice.h"
+#include "Core/System.h"
+#include "Core/WiiUtils.h"
 #include "Core/HW/WiimoteCommon/WiimoteConstants.h"
 #include "Core/HW/WiimoteReal/WiimoteReal.h"
 #include "Core/HW/WiimoteEmu/Extension/Classic.h"
@@ -558,6 +563,31 @@ inline void ApplyHidSources()
   }
 }
 }  // namespace DolphinWebWii
+
+// Called for every GameCube pad 1 read. While the page has the GameCube pad
+// selected, the emulated Wii Remote is unlinked so that a Wii game does no work
+// for a remote nobody is using; a Wii Remote layout links it again. This runs on
+// the CPU thread, which owns the Bluetooth devices, and leaves Config alone:
+// changing the source there runs every Config callback, which is not safe while
+// a game boots. Games that never read the pad keep the remote linked.
+void DolphinWeb_SyncEmulatedWiimote(bool wii_mode)
+{
+  if (!Core::IsCPUThread() || !Core::System::GetInstance().IsWii() ||
+      Config::Get(Config::GetInfoForWiimoteSource(0)) != WiimoteSource::Emulated)
+  {
+    return;
+  }
+  const auto bluetooth = WiiUtils::GetBluetoothEmuDevice();
+  if (!bluetooth)
+    return;
+  auto* const remote = bluetooth->AccessWiimoteByIndex(0);
+  if (!remote || remote->IsSourceValid() == wii_mode)
+    return;
+  if (wii_mode)
+    WiimoteCommon::UpdateSource(0);
+  else
+    remote->SetSource(nullptr);
+}
 
 // Called by WiimoteReal's scanner thread (patch 0091) to add this backend.
 std::unique_ptr<WiimoteReal::WiimoteScannerBackend> DolphinWeb_CreateWiimoteScanner()
