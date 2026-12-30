@@ -25,7 +25,7 @@
       "commit": "01e0577914a75a2569c846778c2f93aa8e6feddd"
     }
   },
-  "patchSeriesSha256": "f8c2d44550afb8717a157dade217b2f51ee9e75d157dfaafd4a4c732e8175b0e",
+  "patchSeriesSha256": "6e66d117e75b43f0a66ec4ddd35657b7c39650539b7c5d7d8a31a7db8b5752bb",
   "patches": [
     {
       "order": 1,
@@ -725,6 +725,22 @@
     },
     {
       "order": 88,
+      "cwd": ".",
+      "hashMode": "lf-normalized",
+      "path": "patches/dolphin-wasm/snapshot/0091-webhid-wiimote-scanner.patch",
+      "size": 7511,
+      "sha256": "5268b2594a5360dd0c404c7b6d92468941969fee376fc882664fd5408055ef2a"
+    },
+    {
+      "order": 89,
+      "cwd": ".",
+      "hashMode": "lf-normalized",
+      "path": "patches/dolphin-wasm/snapshot/0092-common-wasm-simd128-texture-hash.patch",
+      "size": 7253,
+      "sha256": "2980de71c790dbeabe5dc01a617fd2df4cf2f571f1cf4ea2973a15d0ac555407"
+    },
+    {
+      "order": 90,
       "cwd": "Externals/SFML/SFML",
       "hashMode": "lf-normalized",
       "path": "patches/dolphin-wasm/submodules/0001-sfml-emscripten-config.patch",
@@ -732,7 +748,7 @@
       "sha256": "f82197a21fe982ad83f6ee7bbf5a03839b1cebd4d64da3eab11263842bf61d89"
     },
     {
-      "order": 89,
+      "order": 91,
       "cwd": "Externals/xxhash/xxHash",
       "hashMode": "lf-normalized",
       "path": "patches/dolphin-wasm/submodules/0002-xxhash-wasm-simd-scalar.patch",

@@ -3,8 +3,8 @@
   "normalization": "git-blob-lf",
   "root": {
     "baseCommit": "e22551eae1c84a7e4d0b6a5c519ef4ed4ef69df1",
-    "resultTree": "fe6cfae3a0b49df7099bd896092e5b401c2f3b59",
-    "changedPathCount": 113,
+    "resultTree": "511d78df11350643ac787ded23572b9b821ddeb0",
+    "changedPathCount": 115,
     "records": [
       {
         "path": "CMakeLists.txt",
@@ -115,6 +115,15 @@
         "sha256": "9149c8f784e1b8b07ec64897dd52dead84e16f6c682c29ea9779deb6217a0197"
       },
       {
+        "path": "Source/Core/Common/Hash.cpp",
+        "status": "M",
+        "mode": "100644",
+        "baseBlob": "a3984745f549141f513e784f4d18f047d21e7ec0",
+        "resultBlob": "3f4518d9da1aea8221e8c28a73ae6cea25ce4cb4",
+        "size": 14829,
+        "sha256": "e49e3dcce9c7f56c7378f633708991d8b93abb01b44924e5e91cbcd6dd7269fd"
+      },
+      {
         "path": "Source/Core/Common/MemoryUtil.cpp",
         "status": "M",
         "mode": "100644",
@@ -164,9 +173,9 @@
         "status": "M",
         "mode": "100644",
         "baseBlob": "e411239d1774c945782e599ee48c375db65ee5c6",
-        "resultBlob": "1bde8d4e7b5823fd48b77d87edc49b0c670702df",
-        "size": 31117,
-        "sha256": "84cfdcc87f60d37919ca6de427cd679c1c3d1de369a5fc5ee3039f5629743a07"
+        "resultBlob": "d7d3ea8d843d357214feeb1ef58120d2bd568bf2",
+        "size": 31192,
+        "sha256": "4c220fd5e7ccc88903587c4112d6e4a2e42c841a6d2a187b87653b25c01b790e"
       },
       {
         "path": "Source/Core/Core/Core.cpp",
@@ -275,6 +284,15 @@
         "resultBlob": "2fa67037f14895d8976ee454e0d19deed4baea29",
         "size": 43120,
         "sha256": "9827badf3f1a2aea477b747d0ea70c19e0756822a40f8333143dad9794b8f061"
+      },
+      {
+        "path": "Source/Core/Core/HW/WiimoteReal/WiimoteReal.cpp",
+        "status": "M",
+        "mode": "100644",
+        "baseBlob": "79129b3a92ba9e26b7a4256247de613010205a5a",
+        "resultBlob": "5cc5dd236023726a23ddf049d105aeb6e1482dd6",
+        "size": 29777,
+        "sha256": "7e0cc15486630f9f482b0a82253787065e7816d0fca41f69a55fe78fae97f3dd"
       },
       {
         "path": "Source/Core/Core/IOS/Network/Socket.h",
@@ -1059,5 +1077,5 @@
       ]
     }
   ],
-  "contentSha256": "59a9e34fa5f9399c18351d22fc1694314663df4c66c29ec04a7166125c7b68e7"
+  "contentSha256": "cd199a078621acb76bb58dc7ff765c451e186d1b26d8f533d948f8ab919ae47f"
 }

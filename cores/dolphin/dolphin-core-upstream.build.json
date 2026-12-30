@@ -1,47 +1,47 @@
 {
   "schemaVersion": 1,
-  "createdAt": "2026-12-24T02:54:42.094Z",
-  "coreId": "sha256:362c3a9df3dbc763dc7c1b94b332a7c4014c3aacd875a7c1c0014928f8f74f75",
+  "createdAt": "2026-12-30T03:55:56.355Z",
+  "coreId": "sha256:ed67d30f53a598fa9eac77bb2d5cd37b914d873cd6b9607550d33242965fab7c",
   "repository": {
-    "commit": "4d3e081b442ef8ed82e9600db80675d364f30b36",
+    "commit": "c663905e915170fc6ef5621afbe3b719861466b8",
     "status": "M cores/dolphin/dolphin-core-upstream.js\n M cores/dolphin/dolphin-core-upstream.wasm",
     "cleanTree": true
   },
   "source": {
     "upstreamCommit": "e22551eae1c84a7e4d0b6a5c519ef4ed4ef69df1",
-    "patchSeriesSha256": "f8c2d44550afb8717a157dade217b2f51ee9e75d157dfaafd4a4c732e8175b0e",
-    "vendorResultTree": "fe6cfae3a0b49df7099bd896092e5b401c2f3b59",
-    "sourceLockSha256": "e76f12d393649fb21b3ab8a43880fd8d1cbca107bfc9b793ebd6e26741c22176",
-    "vendorSnapshotSha256": "b7e5b6457f37cd1c5a91d6013f7c35aab6bbb2510dfa5dc4819bfeab4e4595fa",
-    "localInputsSha256": "9ceeabc77d24030e4131e7ed246242d5c447490e23b90a12ff6f46dd89b0247d",
+    "patchSeriesSha256": "6e66d117e75b43f0a66ec4ddd35657b7c39650539b7c5d7d8a31a7db8b5752bb",
+    "vendorResultTree": "511d78df11350643ac787ded23572b9b821ddeb0",
+    "sourceLockSha256": "044371bbde7686b3760613a7898e5f1b67a245a95c02722026412735a1767620",
+    "vendorSnapshotSha256": "27e605ea765674eaf14dbd8493b1ddb0a5dcbc346faeb5af9228bf8f08dcd449",
+    "localInputsSha256": "09b8f99c4f3123bfd0a8af68133c32faa290c2ed6bc44c8b549bd010862dcb3c",
     "localInputs": [
       {
         "path": "core/upstream/dolphin_web_core.cpp",
-        "size": 46971,
-        "sha256": "6f3cb032272e20df47c5f425b83a7ae2fad7097e84339a2808b1447a65301fde",
+        "size": 46035,
+        "sha256": "ead258400e1d24fec4e2352f02893cde5ecd1fd155489babe6e3a504b8246012",
         "hashMode": "lf-normalized"
       },
       {
         "path": "core/upstream/dolphin_web_discio.cpp",
-        "size": 46978,
-        "sha256": "c7d4eea5c2dd7951a7b0b500ba226e92ebe5cadeca5f490b7059355823fc542b",
+        "size": 46185,
+        "sha256": "5ca565ec46afedc10c806d3fe57d555dc6a633d6443c5cfed24955cca71b0512",
         "hashMode": "lf-normalized"
       },
       {
         "path": "core/upstream/dolphin_web_raster_profile.h",
-        "size": 34085,
+        "size": 33186,
         "sha256": "cbd5bd078934d2a22b7220543e15f5d2185682c92953a7dc63e2e8663b932162",
         "hashMode": "lf-normalized"
       },
       {
         "path": "core/upstream/dolphin_web_xfb_fastpaths.h",
-        "size": 3028,
+        "size": 2948,
         "sha256": "a0262feec1d2044dc576b6f67240a8a99b36a4ba27cf37013cc99d855f3c755e",
         "hashMode": "lf-normalized"
       },
       {
         "path": "tools/jit-cache-prejs.js",
-        "size": 5317,
+        "size": 5209,
         "sha256": "387202bfdf5608f36d7e25a24c44a0089e458b5c1174aa4b31da0a5acb00499f",
         "hashMode": "lf-normalized"
       }
@@ -123,14 +123,14 @@
     }
   },
   "configure": {
-    "buildDir": "G:\\wasm-dolphin\\build\\dolphin-wasm",
-    "outputDir": "G:\\wasm-dolphin\\cores\\dolphin",
+    "buildDir": "E:\\wdab\\build\\build\\dolphin-wasm",
+    "outputDir": "E:\\wdab\\build\\cores\\dolphin",
     "nagaLibrarySha256": "f3b436b94904bdcfcb78f32b6b0627ece116931930a62a4a403d06b39f8b2b34",
     "nagaArtifact": {
-      "path": "G:\\wasm-dolphin\\tools\\naga-spirv-wgsl\\target\\wasm32-unknown-emscripten\\release\\libnaga_spirv_wgsl.a",
-      "packageId": "path+file:///G:/wasm-dolphin/tools/naga-spirv-wgsl#0.1.0",
+      "path": "E:\\wdab\\build\\tools\\naga-spirv-wgsl\\target\\wasm32-unknown-emscripten\\release\\libnaga_spirv_wgsl.a",
+      "packageId": "path+file:///E:/wdab/build/tools/naga-spirv-wgsl#0.1.0",
       "targetName": "naga_spirv_wgsl",
-      "fresh": true
+      "fresh": false
     },
     "toolchainObserved": {
       "schemaVersion": 1,
@@ -203,9 +203,9 @@
     "cmakeArgs": [
       "C:\\Program Files\\CMake\\bin\\cmake.exe",
       "-S",
-      "G:\\wasm-dolphin\\vendor\\dolphin",
+      "E:\\wdab\\build\\vendor\\dolphin",
       "-B",
-      "G:\\wasm-dolphin\\build\\dolphin-wasm",
+      "E:\\wdab\\build\\build\\dolphin-wasm",
       "-GNinja",
       "-DCMAKE_MAKE_PROGRAM=C:\\Users\\douglaswhittingham\\AppData\\Local\\Programs\\Python\\Python312\\Scripts\\ninja.exe",
       "-DCMAKE_BUILD_TYPE=Release",
@@ -247,19 +247,19 @@
       "-DCMAKE_CXX_FLAGS:STRING=-O3 -pthread -msimd128 -flto -DXXH_VECTOR=0 -DDOLPHIN_WEB_HOT_COUNTERS=0 -DDOLPHIN_WEB_INLINE_FAST_BRANCH=1 -DDOLPHIN_WEB_FALLBACK_MAP_DIAGNOSTICS=0 -DDOLPHIN_WEB_FALLBACK_MAP_BITS=16 -DDOLPHIN_WEB_DIRECT_WASM_BLOCK_DISPATCH=0",
       "-DCMAKE_C_FLAGS_DEBUG:STRING=-O0 -fno-lto",
       "-DCMAKE_CXX_FLAGS_DEBUG:STRING=-O0 -fno-lto",
-      "-DDOLPHIN_WASM_NAGA_WGSL_LIB=G:\\wasm-dolphin\\tools\\naga-spirv-wgsl\\target\\wasm32-unknown-emscripten\\release\\libnaga_spirv_wgsl.a",
-      "-DDOLPHIN_WASM_JIT_CACHE_PRE_JS=G:\\wasm-dolphin\\tools\\jit-cache-prejs.js",
+      "-DDOLPHIN_WASM_NAGA_WGSL_LIB=E:\\wdab\\build\\tools\\naga-spirv-wgsl\\target\\wasm32-unknown-emscripten\\release\\libnaga_spirv_wgsl.a",
+      "-DDOLPHIN_WASM_JIT_CACHE_PRE_JS=E:\\wdab\\build\\tools\\jit-cache-prejs.js",
       "-DDOLPHIN_WASM_MEMORY_PAGES=24576",
-      "-DDOLPHIN_WASM_PROJECT_ROOT=G:/wasm-dolphin",
+      "-DDOLPHIN_WASM_PROJECT_ROOT=E:/wdab/build",
       "-DDOLPHIN_WASM_PROFILING_FUNCS=ON",
       "-DCMAKE_EXE_LINKER_FLAGS:STRING=--profiling-funcs",
-      "-DDOLPHIN_WASM_BRIDGE_SOURCE=G:\\wasm-dolphin\\core\\upstream\\dolphin_web_discio.cpp",
-      "-DDOLPHIN_WASM_SHARED_SOURCE_DIR=G:\\wasm-dolphin\\core\\upstream",
-      "-DDOLPHIN_WASM_OUTPUT_DIR=G:\\wasm-dolphin\\cores\\dolphin",
-      "-DDOLPHIN_WASM_CORE_SOURCE=G:\\wasm-dolphin\\core\\upstream\\dolphin_web_core.cpp",
-      "-DDOLPHIN_WASM_OUTPUT_DIR=G:\\wasm-dolphin\\cores\\dolphin"
+      "-DDOLPHIN_WASM_BRIDGE_SOURCE=E:\\wdab\\build\\core\\upstream\\dolphin_web_discio.cpp",
+      "-DDOLPHIN_WASM_SHARED_SOURCE_DIR=E:\\wdab\\build\\core\\upstream",
+      "-DDOLPHIN_WASM_OUTPUT_DIR=E:\\wdab\\build\\cores\\dolphin",
+      "-DDOLPHIN_WASM_CORE_SOURCE=E:\\wdab\\build\\core\\upstream\\dolphin_web_core.cpp",
+      "-DDOLPHIN_WASM_OUTPUT_DIR=E:\\wdab\\build\\cores\\dolphin"
     ],
-    "cmakeCacheSha256": "55b650cf43322dcc1cabba4026413533d8f42194aebaa21ad97d1b6c7cafc067"
+    "cmakeCacheSha256": "e939f8edd7f6cb057ea89e20006fe7898ce9f58ddba7327c3faa0cfa705235b8"
   },
   "runtimeContract": {
     "requiredRuntimeMethods": [
@@ -284,77 +284,77 @@
   },
   "artifacts": {
     "js": {
-      "path": "G:\\wasm-dolphin\\cores\\dolphin\\dolphin-core-upstream.js",
-      "size": 267573,
-      "sha256": "0cf6685117e84b712a1c28b5a63db0a5afad6af15f6855376c3dd2716729c8e9",
+      "path": "E:\\wdab\\build\\cores\\dolphin\\dolphin-core-upstream.js",
+      "size": 268239,
+      "sha256": "73cc1680826d82535c3f726b65f0d4d01589771ee227c87be523cb784e44e3d3",
       "hashMode": "lf-normalized"
     },
     "wasm": {
-      "path": "G:\\wasm-dolphin\\cores\\dolphin\\dolphin-core-upstream.wasm",
-      "size": 15246371,
-      "sha256": "362c3a9df3dbc763dc7c1b94b332a7c4014c3aacd875a7c1c0014928f8f74f75",
+      "path": "E:\\wdab\\build\\cores\\dolphin\\dolphin-core-upstream.wasm",
+      "size": 15567606,
+      "sha256": "ed67d30f53a598fa9eac77bb2d5cd37b914d873cd6b9607550d33242965fab7c",
       "hashMode": "raw"
     },
     "wasmSections": [
       {
         "id": 1,
-        "size": 1979,
-        "sha256": "daa22908680030bdfbfe3366bc62aa18c0101c15bec4f6edcfca36fa19093720"
+        "size": 1992,
+        "sha256": "64bb3c797fc37e5e5d683c6034962ef0451d1c2de59f4a38e1a8083eaafb4cbd"
       },
       {
         "id": 2,
         "size": 2428,
-        "sha256": "1190144df1587dc06bbcd0b03861ac53cefbf0859c9364f69cf8153e82c328c3"
+        "sha256": "e18e52bd410c8e32a38a915332e3fbf6150306ead3db27f3380ebee6014975c6"
       },
       {
         "id": 3,
-        "size": 12474,
-        "sha256": "7c47f4fe49a4a79a8df63fc46783c0a14a2537faafee232975dbf5ace7b8a0d3"
+        "size": 13011,
+        "sha256": "713fee35dbf368a9a08503dc01a1a0eb20a96db61ad6e39c40019d8be1cf5e29"
       },
       {
         "id": 4,
         "size": 5,
-        "sha256": "20b564fbaef0d6463df5322cc48a29e02af2042ae846b1f8b0aff53f0ce076f3"
+        "sha256": "5acee6ccaab21081c20b0c97a8484ac9e1ea7d99d3b78a6bb30cd801454cfc8c"
       },
       {
         "id": 6,
         "size": 49,
-        "sha256": "aadd8179ae67743fcc1010679b128848d8067b46c1b691fb9ae5f97ec5a56270"
+        "sha256": "736cd81c8d97075b231e87e31177bad7dce37ec187de2575d9c001c4022f27e1"
       },
       {
         "id": 7,
-        "size": 1069,
-        "sha256": "e9cfcbb60f9cdeca213487a54c1e0dfbbbd34ddd790d688d5c61b56124e7abb9"
+        "size": 1093,
+        "sha256": "882ed65883398201635a219ec972c7cb33fe6d118c25d1fa2c6101c23aa0c174"
       },
       {
         "id": 8,
         "size": 2,
-        "sha256": "cb7636e532275c064822d2eb4f0038cb5e5f36f6313e989c09bd351f650db251"
+        "sha256": "f3830a6245ca0c6c695c706015b54fb84b2e0b154e9a8874efddd4255b0a12d3"
       },
       {
         "id": 9,
-        "size": 22565,
-        "sha256": "96ccf8eef443cdcab3da0f3b3a294210109497b37a7418e4ecd8ecb96147695e"
+        "size": 24349,
+        "sha256": "c59fe52357ce14c33fd3297e34dd58afbd30528599a39a9d182186d2af710699"
       },
       {
         "id": 12,
         "size": 2,
-        "sha256": "76813e3162f6e7c93a7ca7a62ab667d5e6dc13e66408b85b80929e6a54581a79"
+        "sha256": "c2b07439d99f328f52b8d07bc4a0bf83bccb4ad91386cbb128163fc56cd04297"
       },
       {
         "id": 10,
-        "size": 10543200,
-        "sha256": "0d329e3b3809a9a7d5c0274e514ff31c7bd1b486d6a1454c5efecae8f4485452"
+        "size": 10738500,
+        "sha256": "055017089af17e8a0db5dce27cb1284f2321da2acb761c3783eb353930a0a31a"
       },
       {
         "id": 11,
-        "size": 2449782,
-        "sha256": "396c38c76403c6a8b6e7b45fa6435169a18dd2b54723dcb98ae3708a5fffdf15"
+        "size": 2484537,
+        "sha256": "19f10ecff5f441c3ac8f192c4fd0a5c06e0e8abb01f7874d5fcc0635158c57cb"
       },
       {
         "id": 0,
-        "size": 2212769,
-        "sha256": "c77aa7606f4ec79e0016310eb1bd25b84e4a796bf03d1942680fb27a46a73495"
+        "size": 2301591,
+        "sha256": "f0b53572d384a634c6aed7a2a9b1881dc63967acb860513f3e4d3fff2422184b"
       }
     ]
   }
