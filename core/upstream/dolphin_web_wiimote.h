@@ -547,8 +547,28 @@ public:
 
 namespace DolphinWebWii
 {
+// Drops remotes that were unplugged, the way WiimoteReal's own disconnect does:
+// the Bluetooth device lets go of the remote while the CPU thread is held, and
+// only then is the remote destroyed. Changing the source of a slot that still
+// holds an unplugged remote is not safe. Dolphin gives the remote away and
+// updates the Bluetooth device in two separate steps, the game runs in between,
+// and it crashes if it uses the remote there.
+inline void DropUnpluggedRemotes()
+{
+  const std::lock_guard lock(WiimoteReal::g_wiimotes_mutex);
+  for (unsigned int i = 0; i < MAX_WIIMOTES; ++i)
+  {
+    if (!WiimoteReal::g_wiimotes[i] || WiimoteReal::g_wiimotes[i]->IsConnected())
+      continue;
+    const Core::CPUThreadGuard guard(Core::System::GetInstance());
+    const auto unplugged = std::move(WiimoteReal::g_wiimotes[i]);
+    WiimoteCommon::UpdateSource(i);
+  }
+}
+
 inline void ApplyHidSources()
 {
+  DropUnpluggedRemotes();
   for (int i = 0; i < HID_SLOTS; ++i)
   {
     bool attached;

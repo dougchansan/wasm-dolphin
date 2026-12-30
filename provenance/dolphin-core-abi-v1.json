@@ -326,8 +326,8 @@
     {
       "path": "core/upstream/dolphin_web_wiimote.h",
       "hashMode": "lf-normalized",
-      "size": 23506,
-      "sha256": "c2ba2d7462871870fbd290fdc446fbe39ed92456c3f1fce4ff11b73134e731c8"
+      "size": 24402,
+      "sha256": "cc2f6545572d74d53c1cbb1cab1d3c9505008d9397ea9a470e0a2a1f39c32c92"
     },
     {
       "path": "src/wii-input.js",
