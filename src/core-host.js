@@ -116,6 +116,7 @@ export class EmulatorHost {
     );
     this.noJitCache =
       new URLSearchParams(window.location.search).get("nojitcache") === "1";
+    this.noSaves = new URLSearchParams(window.location.search).get("nosaves") === "1";
     this.collectMetrics = requestedCollectMetrics();
     this.legacyOneWayAck = requestedLegacyOneWayAck(window.location.search);
     this.wgpuReplayDiagnostics = requestedWgpuReplayDiagnostics(window.location.search);
@@ -415,6 +416,7 @@ export class EmulatorHost {
             cachedInterpreterDisableMask: this.cachedInterpreterDisableMask,
             wgpuScissoredClearRect: this.wgpuScissoredClearRect,
             noJitCache: this.noJitCache,
+            noSaves: this.noSaves,
             collectMetrics: this.collectMetrics,
             legacyOneWayAck: this.legacyOneWayAck,
             wgpuReplayDiagnostics: this.wgpuReplayDiagnostics,
@@ -463,6 +465,7 @@ export class EmulatorHost {
           })
         : new DolphinCoreAdapter({ canvas, onStatus });
     this.adapter = this.createAdapter();
+    this.adapter.onSavesStored = protectSaves;
     this.mode = "demo";
     this.running = true;
     this.frame = 0;
@@ -565,11 +568,11 @@ export class EmulatorHost {
   // Booting a second disc inside a running core froze it: the old disc file was
   // unmounted while the game was still reading it, and the new boot started
   // before the old one had shut down. So each disc gets a new worker, core and
-  // canvas, exactly as if the page had been refreshed. As with a refresh,
-  // anything the old game kept in memory (save slot, memory card) is gone.
+  // canvas, exactly as if the page had been refreshed. In-game saves are stored
+  // first (save-store.js). As with a refresh, the save-state slot is gone.
   //
-  // Returns false when nothing had to be replaced.
-  releaseCore() {
+  // Resolves to false when nothing had to be replaced.
+  async releaseCore() {
     const old = this.adapter;
     if (!old?.dispose) {
       if (old?.loaded && this.usesMainThreadOgl) {
@@ -579,10 +582,17 @@ export class EmulatorHost {
     }
     if (!old.started) return false;
 
+    if (old.loaded && !this.noSaves) {
+      this.onStatus("Storing saves before changing discs...");
+      const saved = await old.flushSaves();
+      if (this.adapter !== old) return false; // another disc change got here first
+      if (!saved) this.onStatus("The last save may not have been kept", "error");
+    }
     old.dispose();
     if (this.usesAdapterCanvas) this.replaceCanvas();
     this.adapter = this.createAdapter();
     if (this._onWiimoteHidWrite) this.adapter.onWiimoteHidWrite = this._onWiimoteHidWrite;
+    this.adapter.onSavesStored = protectSaves;
     // The previous game's profile must not decide this game's renderer.
     this.applyVideoBackend(this.initialVideoBackend);
     this.mode = "demo";
@@ -602,7 +612,8 @@ export class EmulatorHost {
   // Resolves to null when another disc was opened before this one finished.
   async mountFile(file) {
     const generation = ++this.mountGeneration;
-    this.releaseCore();
+    await this.releaseCore();
+    if (generation !== this.mountGeneration) return null;
     this.game = {
       name: file.name,
       size: file.size,
@@ -1184,6 +1195,15 @@ export class EmulatorHost {
     this.lastVisibleFrameHash = 0;
     this.lastVisibleSampleAt = 0;
   }
+}
+
+// Once there is a save to lose, ask the browser not to clear it when disk space
+// runs low. Asked only then, because some browsers show a prompt.
+let protectSavesAsked = false;
+function protectSaves() {
+  if (protectSavesAsked) return;
+  protectSavesAsked = true;
+  globalThis.navigator?.storage?.persist?.().catch(() => {});
 }
 
 function hashVisibleSample(bytes) {

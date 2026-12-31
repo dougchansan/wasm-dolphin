@@ -44,8 +44,8 @@
     {
       "path": "src/app.js",
       "hashMode": "lf-normalized",
-      "size": 57099,
-      "sha256": "1f8e08f3c43eafdde699c4b88ad5876278ec9170b32baa78494b86f0aa4d1f92"
+      "size": 57147,
+      "sha256": "ca753ac26ca7a456267e8303de5e6d9b7e594f61fb5e27b985ba092c6da88cc5"
     },
     {
       "path": "src/audio.js",
@@ -80,8 +80,8 @@
     {
       "path": "src/core-host.js",
       "hashMode": "lf-normalized",
-      "size": 69743,
-      "sha256": "1a3d0ca669d673af9292580d41344962a5207cc54395b15d6ad6d1bcdc616b3b"
+      "size": 70688,
+      "sha256": "40e6c536acb73f5a4f6c5da0946614a5d576323f085c12ac72316a4d16358419"
     },
     {
       "path": "src/diagnostic-log-filter.js",
@@ -134,8 +134,8 @@
     {
       "path": "src/upstream-discio-worker.js",
       "hashMode": "lf-normalized",
-      "size": 622440,
-      "sha256": "f39f4cb1a4147712fea0dda88ec3cd790482b013af24eff189fecf7d84f38bbe"
+      "size": 623677,
+      "sha256": "914b781c7f01a80bba2f98a41d79d72ae3abc570868af0823a9204bf2a98011c"
     },
     {
       "path": "src/wgpu-renderer-worker-probe.js",
@@ -158,8 +158,8 @@
     {
       "path": "src/upstream-worker-adapter.js",
       "hashMode": "lf-normalized",
-      "size": 44163,
-      "sha256": "096a2b083291a6795caf46fd22a01a82b2a445cad925c7a0027fa47d40a54548"
+      "size": 45033,
+      "sha256": "6eca88f8766750d43d4313a24da1de3640a46a3941b241e78da12f87577648bc"
     },
     {
       "path": "src/upstream-worker-protocol.js",
@@ -340,6 +340,12 @@
       "hashMode": "lf-normalized",
       "size": 6734,
       "sha256": "2453565fe5c210172dff57ea998048b16ea0fd080765b5dae8459d402f38401c"
+    },
+    {
+      "path": "src/save-store.js",
+      "hashMode": "lf-normalized",
+      "size": 7460,
+      "sha256": "f1e6afe631a9dd8aedf13dd70427275993d18b533d2781e922b4ecea0a5d0078"
     }
   ],
   "memoryContract": {
@@ -534,6 +540,7 @@
     "requestTypes": [
       "bootProbe",
       "configureAudioWorklet",
+      "flushSaves",
       "load",
       "loadState",
       "loadStateFile",

@@ -556,6 +556,8 @@ tests/                   Node unit tests
   Remote input has only been tested with a simulated remote
   ([docs/wii-remote.md](docs/wii-remote.md)), and the hardware path misplaces
   in-race viewports in the titles that were checked.
+- In-game saves live in the browser and are lost if its site data is cleared;
+  there is no export yet ([docs/saves.md](docs/saves.md)).
 - In-browser structural limits (no fastmem trap and no SIMD emission in the
   dynamic PPC JIT) bound how close the JIT can get to native speed.
 

@@ -29,6 +29,7 @@ class FakeCanvas {
 class FakeWorker extends EventTarget {
   static all = [];
   static holdMounts = false;
+  static holdFlush = false;
   constructor() {
     super();
     this.types = [];
@@ -38,8 +39,9 @@ class FakeWorker extends EventTarget {
   postMessage({ id, type, payload }) {
     this.types.push(type);
     if (type === "load") this.load = payload;
-    if (id === undefined || (type === "mountFile" && FakeWorker.holdMounts)) return;
-    queueMicrotask(() => this.reply({ id, ok: true, title: payload?.file?.name }));
+    if (type === "flushSaves" && this.terminated) throw new Error("flushed after the core ended");
+    if (id === undefined || (type === "flushSaves" && FakeWorker.holdFlush) || (type === "mountFile" && FakeWorker.holdMounts)) return;
+    queueMicrotask(() => this.reply({ id, ok: true, saved: true, title: payload?.file?.name }));
   }
   reply(data) {
     const event = new Event("message");
@@ -70,6 +72,7 @@ function setup(t, search = "") {
   });
   FakeWorker.all = [];
   FakeWorker.holdMounts = false;
+  FakeWorker.holdFlush = false;
   FakeCanvas.live = null;
   const statuses = [];
   const host = new EmulatorHost({ canvas: new FakeCanvas(), onStatus: (s) => statuses.push(s) });
@@ -81,7 +84,7 @@ const disc = (name) => ({ name, size: 1 });
 test("a second disc gets a new worker and canvas, and the old core is ended", async (t) => {
   const { host } = setup(t);
   const firstCanvas = host.canvas;
-  assert.equal(host.releaseCore(), false, "nothing to replace before the first disc");
+  assert.equal(await host.releaseCore(), false, "nothing to replace before the first disc");
   assert.equal((await host.mountFile(disc("one"))).name, "one");
   assert.equal(host.canvas, firstCanvas, "the first disc uses the page's own canvas");
 
@@ -120,10 +123,34 @@ test("one game's renderer choice does not carry over to the next disc", async (t
   assert.equal(host.applyVideoBackend(other), true);
   await host.mountFile(disc("one"));
   assert.equal(host.applyVideoBackend(initial), false, "fixed while a core is running");
-  host.releaseCore();
+  await host.releaseCore();
   assert.equal(host.videoBackend, initial);
   await host.mountFile(disc("two"));
   assert.deepEqual(FakeWorker.all.map((w) => w.load.videoBackend), [other, initial]);
+});
+
+test("saves are stored before the old core is ended", async (t) => {
+  const { host, statuses } = setup(t);
+  await host.mountFile(disc("one"));
+  await host.mountFile(disc("two"));
+  assert.equal(FakeWorker.all[0].types.at(-1), "flushSaves");
+  assert.equal(FakeWorker.all[0].terminated, true);
+  assert.ok(!statuses.includes("The last save may not have been kept"));
+});
+
+test("a core that never answers can't block a disc change", async (t) => {
+  const { host } = setup(t);
+  await host.mountFile(disc("one"));
+  FakeWorker.holdFlush = true;
+  assert.equal(await host.adapter.flushSaves(20), false);
+});
+
+test("nosaves=1 reaches the core and skips the wait", async (t) => {
+  const { host } = setup(t, "?nosaves=1");
+  await host.mountFile(disc("one"));
+  await host.mountFile(disc("two"));
+  assert.equal(FakeWorker.all[1].load.noSaves, true);
+  assert.ok(!FakeWorker.all[0].types.includes("flushSaves"));
 });
 
 test("disposing a core rejects waiting requests and ignores its late messages", async (t) => {

@@ -145,6 +145,8 @@ if (removedInheritedWgpuProbe) {
   );
 }
 url.searchParams.set("core", "upstream");
+// Runs that reuse a browser profile must not inherit saves from earlier ones.
+url.searchParams.set("nosaves", process.env.NOSAVES ?? "1");
 if (process.env.CORE_ID) url.searchParams.set("coreid", process.env.CORE_ID);
 url.searchParams.set("video", videoMode);
 url.searchParams.set("cpu", process.env.CPU || "dual");

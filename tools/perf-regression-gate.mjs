@@ -471,6 +471,8 @@ async function runScenario(scenario, context) {
     reachedTarget: false,
   };
   url.searchParams.set("probe", `${scenario.name}-${Date.now()}`);
+  // Runs that reuse a browser profile must not inherit saves from earlier ones.
+  url.searchParams.set("nosaves", "1");
 
   try {
     browserLaunch = await launchBrowser(

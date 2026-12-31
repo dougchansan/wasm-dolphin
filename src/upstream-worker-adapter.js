@@ -67,6 +67,7 @@ export class UpstreamWorkerAdapter {
     cachedInterpreterDisableMask = 0,
     wgpuScissoredClearRect = true,
     noJitCache = false,
+    noSaves = false,
     collectMetrics = false,
     legacyOneWayAck = false,
     wgpuReplayDiagnostics = false,
@@ -165,6 +166,7 @@ export class UpstreamWorkerAdapter {
     this.cachedInterpreterDisableMask = (Number(cachedInterpreterDisableMask) || 0) >>> 0;
     this.wgpuScissoredClearRect = wgpuScissoredClearRect !== false;
     this.noJitCache = Boolean(noJitCache);
+    this.noSaves = Boolean(noSaves);
     this.collectMetrics = Boolean(collectMetrics);
     this.legacyOneWayAck = Boolean(legacyOneWayAck);
     this.wgpuReplayDiagnostics = Boolean(wgpuReplayDiagnostics);
@@ -312,6 +314,22 @@ export class UpstreamWorkerAdapter {
     return Boolean(this.worker) || this.disposed;
   }
 
+  // Ask the core to store anything the game has just saved. Resolves to false
+  // if that did not finish; never rejects or waits for long, so a hung core
+  // can't block a disc change.
+  async flushSaves(timeoutMs = 6000) {
+    if (!this.loaded) return true;
+    let timer;
+    const timeout = new Promise((resolve) => { timer = setTimeout(resolve, timeoutMs, { saved: false }); });
+    try {
+      return Boolean((await Promise.race([this.request("flushSaves"), timeout])).saved);
+    } catch {
+      return this.disposed;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   // End this core for good. Terminating the worker also ends the core's
   // pthreads and releases its GPU device, so nothing of the old game is left
   // running. Waiting requests are rejected so that no caller hangs on them.
@@ -410,6 +428,7 @@ export class UpstreamWorkerAdapter {
       cachedInterpreterDisableMask: this.cachedInterpreterDisableMask,
       wgpuScissoredClearRect: this.wgpuScissoredClearRect,
       noJitCache: this.noJitCache,
+      noSaves: this.noSaves,
       collectMetrics: this.collectMetrics,
       legacyOneWayAck: this.legacyOneWayAck,
       coreSelection: this.coreSelectionTelemetry(window.location.href),
@@ -957,6 +976,14 @@ export class UpstreamWorkerAdapter {
     }
     if (message?.type === "wiimoteHidWrite") {
       this.onWiimoteHidWrite?.(message.slot, message.bytes);
+      return;
+    }
+    if (message?.type === "savesStored") {
+      this.onSavesStored?.();
+      return;
+    }
+    if (message?.type === "savesError") {
+      this.onStatus(message.message, "error");
       return;
     }
     if (message?.type === "status") {
