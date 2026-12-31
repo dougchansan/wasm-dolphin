@@ -44,8 +44,8 @@
     {
       "path": "src/app.js",
       "hashMode": "lf-normalized",
-      "size": 56751,
-      "sha256": "08e60787c918ffa829f57104ddc9c22c02f9d1d5de85277da00e0a9050f75a3f"
+      "size": 57099,
+      "sha256": "1f8e08f3c43eafdde699c4b88ad5876278ec9170b32baa78494b86f0aa4d1f92"
     },
     {
       "path": "src/audio.js",
@@ -80,8 +80,8 @@
     {
       "path": "src/core-host.js",
       "hashMode": "lf-normalized",
-      "size": 67398,
-      "sha256": "503aaaeee70e9d566a434b1638e6d95d00a88f7f74cfd351521ca1ed8e4aa278"
+      "size": 69743,
+      "sha256": "1a3d0ca669d673af9292580d41344962a5207cc54395b15d6ad6d1bcdc616b3b"
     },
     {
       "path": "src/diagnostic-log-filter.js",
@@ -158,8 +158,8 @@
     {
       "path": "src/upstream-worker-adapter.js",
       "hashMode": "lf-normalized",
-      "size": 42853,
-      "sha256": "ef5ecaa129ce53a0c6e96b32e2ab47f5c271c56314a79245434eab9ef0e16977"
+      "size": 44163,
+      "sha256": "096a2b083291a6795caf46fd22a01a82b2a445cad925c7a0027fa47d40a54548"
     },
     {
       "path": "src/upstream-worker-protocol.js",
@@ -338,8 +338,8 @@
     {
       "path": "src/wiimote-hid.js",
       "hashMode": "lf-normalized",
-      "size": 6531,
-      "sha256": "4114d03107abc8500f4c1cc4543257183ea30676ad306aaac57dd9773703e0ed"
+      "size": 6734,
+      "sha256": "2453565fe5c210172dff57ea998048b16ea0fd080765b5dae8459d402f38401c"
     }
   ],
   "memoryContract": {

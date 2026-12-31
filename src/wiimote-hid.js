@@ -32,6 +32,10 @@ export class WiimoteHidBridge {
     this.slots = new Array(SLOTS).fill(null); // slot -> HIDDevice
     this.timer = null;
     host.onWiimoteHidWrite = (slot, bytes) => this.write(slot, bytes);
+    // A new disc starts a new core, which has to be told about the remotes again.
+    host.onCoreReleased = () => {
+      for (const entry of this.entries.values()) entry.attachedInCore = false;
+    };
     if (webHidSupported()) {
       navigator.hid.addEventListener("disconnect", (event) => this.forget(event.device));
       navigator.hid.addEventListener("connect", (event) => this.add([event.device]));

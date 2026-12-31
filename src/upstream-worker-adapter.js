@@ -235,6 +235,7 @@ export class UpstreamWorkerAdapter {
       unmatchedErrorRepliesReceived: 0
     };
     this.loaded = false;
+    this.disposed = false;
     this.framePending = false;
     this.lastTelemetryRequestTime = 0;
     this.telemetryIntervalMs = 250;
@@ -306,7 +307,30 @@ export class UpstreamWorkerAdapter {
     }
   }
 
+  // True once a worker exists. One worker boots one disc: see dispose().
+  get started() {
+    return Boolean(this.worker) || this.disposed;
+  }
+
+  // End this core for good. Terminating the worker also ends the core's
+  // pthreads and releases its GPU device, so nothing of the old game is left
+  // running. Waiting requests are rejected so that no caller hangs on them.
+  dispose() {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.loaded = false;
+    const worker = this.worker;
+    this.worker = null;
+    worker?.terminate();
+    this.steadyTimerWorker?.terminate();
+    this.steadyTimerWorker = null;
+    this.rejectAll("The disc was changed");
+  }
+
   async load() {
+    if (this.disposed) {
+      throw new Error("The disc was changed");
+    }
     if (this.loaded) {
       return;
     }
@@ -323,6 +347,9 @@ export class UpstreamWorkerAdapter {
         this.expectedCoreSha256 = DEFAULT_UPSTREAM_CORE_SHA256;
         this.coreCandidatePreflighted = true;
       }
+      if (this.disposed) {
+        throw new Error("The disc was changed");
+      }
     }
 
     if (!this.worker) {
@@ -334,12 +361,19 @@ export class UpstreamWorkerAdapter {
       }
       const _t_worker = performance.now();
       console.log(`[boot-phase] new Worker(discio) at perf.now=${_t_worker.toFixed(1)}ms`);
-      this.worker = new Worker(this.workerUrl, {
+      const worker = new Worker(this.workerUrl, {
         type: "module",
         name: "dolphin-upstream-discio"
       });
-      this.worker.addEventListener("message", (event) => this.handleMessage(event.data));
-      this.worker.addEventListener("error", (event) => this.rejectAll(event.message || "Upstream worker failed"));
+      this.worker = worker;
+      // A disposed worker can still have messages queued; ignore them.
+      worker.addEventListener("message", (event) => {
+        if (this.worker === worker) this.handleMessage(event.data);
+        else event.data?.bitmap?.close?.();
+      });
+      worker.addEventListener("error", (event) => {
+        if (this.worker === worker) this.rejectAll(event.message || "Upstream worker failed");
+      });
     }
     const _t_load = performance.now();
     console.log(`[boot-phase] main-thread postMessage(load) at perf.now=${_t_load.toFixed(1)}ms`);
@@ -447,6 +481,7 @@ export class UpstreamWorkerAdapter {
     try {
       response = await this.request("load", loadPayload, transfer);
     } catch (err) {
+      if (this.disposed) throw err;
       const msg = String(err?.message || err);
       // Some Chrome environments reject the OffscreenCanvas postMessage
       // transfer with "Cannot transfer OffscreenCanvas bound to element
@@ -624,7 +659,7 @@ export class UpstreamWorkerAdapter {
     this.framePending = true;
     this.request("runFrame")
       .then((response) => this.applyFrame(response))
-      .catch((error) => this.onStatus(error.message))
+      .catch((error) => this.reportRequestError(error))
       .finally(() => {
         this.framePending = false;
       });
@@ -672,7 +707,7 @@ export class UpstreamWorkerAdapter {
     }
     this.request("start")
       .then((response) => this.applyFrame(response))
-      .catch((error) => this.onStatus(error.message));
+      .catch((error) => this.reportRequestError(error));
   }
 
   pause() {
@@ -681,7 +716,7 @@ export class UpstreamWorkerAdapter {
     }
     this.request("pause")
       .then((response) => this.applyFrame(response))
-      .catch((error) => this.onStatus(error.message));
+      .catch((error) => this.reportRequestError(error));
   }
 
   reset() {
@@ -693,7 +728,7 @@ export class UpstreamWorkerAdapter {
         this.applyFrame(response);
         this.onStatus("Reset requested");
       })
-      .catch((error) => this.onStatus(error.message));
+      .catch((error) => this.reportRequestError(error));
   }
 
   saveState(slot) {
@@ -702,7 +737,7 @@ export class UpstreamWorkerAdapter {
     }
     this.request("saveState", { slot })
       .then((response) => this.onStatus(response.saved ? `Save slot ${slot} requested` : `Save slot ${slot} unavailable`))
-      .catch((error) => this.onStatus(error.message));
+      .catch((error) => this.reportRequestError(error));
   }
 
   loadState(slot) {
@@ -714,7 +749,7 @@ export class UpstreamWorkerAdapter {
         this.applyFrame(response);
         this.onStatus(response.loaded ? `Load slot ${slot} requested` : `Load slot ${slot} unavailable`);
       })
-      .catch((error) => this.onStatus(error.message));
+      .catch((error) => this.reportRequestError(error));
   }
 
   // Load a Dolphin save state from raw .sav bytes (transferred to the
@@ -777,6 +812,11 @@ export class UpstreamWorkerAdapter {
         return response;
       })
       .catch((e) => ({ loaded: false, error: e.message }));
+  }
+
+  // Requests cut off by a disc change are expected, not worth a status line.
+  reportRequestError(error) {
+    if (!this.disposed) this.onStatus(error.message);
   }
 
   request(type, payload = {}, transfer = []) {
