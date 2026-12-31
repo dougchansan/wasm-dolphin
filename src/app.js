@@ -896,7 +896,8 @@ async function mountFile(file) {
   const request = ++mountRequest;
   try {
     // Before the profile: the renderer can only be chosen on a fresh core.
-    host.releaseCore();
+    await host.releaseCore();
+    if (request !== mountRequest) return;
     await applyGameProfile(file);
     if (request !== mountRequest) return;  // another disc was opened meanwhile
     const game = await host.mountFile(file);

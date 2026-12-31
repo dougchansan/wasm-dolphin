@@ -127,6 +127,7 @@ import {
 } from "./wgpu-upload-probe-executor.js";
 import { createWgpuPresentHold } from "./wgpu-present-hold.js";
 import { AudioPcmProducer } from "./audio-pcm-producer.js";
+import { SaveStore, openSaveDb } from "./save-store.js";
 import { installWgpuDiagnosticLogFilter } from "./diagnostic-log-filter.js";
 import {
   WGPU_VISUAL_BYTES_PER_ROW,
@@ -149,6 +150,7 @@ console.log(`[boot-phase] discio-worker module-eval at perf.now=${performance.no
 
 let coreUrl = DEFAULT_UPSTREAM_CORE_URL;
 let moduleInstance = null;
+let saveStore = null; // null when saves are not being kept (see startSaveStore)
 let api = null;
 let wgpuDiagnosticQuiet = false;
 let wgpuDiagnosticLogFilter = installWgpuDiagnosticLogFilter({ enabled: false });
@@ -939,6 +941,7 @@ async function handleMessage(type, payload) {
         cachedInterpreterDisableMask: payload.cachedInterpreterDisableMask,
         wgpuScissoredClearRect: payload.wgpuScissoredClearRect,
         noJitCache: payload.noJitCache,
+        noSaves: payload.noSaves,
         reportedCoreSelection: payload.coreSelection,
         wgpuReplayDiagnostics: payload.wgpuReplayDiagnostics,
         wgpuDeepReplayDiagnostics: payload.wgpuDeepReplayDiagnostics,
@@ -980,6 +983,8 @@ async function handleMessage(type, payload) {
       return metadataPayload();
     case "mountFile":
       return mountFile(payload.file);
+    case "flushSaves":
+      return { saved: saveStore && coreBoot.accepted ? await saveStore.flush() : true };
     case "setInputMask":
       inputMask = payload.mask >>> 0;
       api?.setInputMask(inputMask);
@@ -1466,6 +1471,7 @@ async function loadCore({
   cachedInterpreterDisableMask = 0,
   wgpuScissoredClearRect = true,
   noJitCache = false,
+  noSaves = false,
   reportedCoreSelection = null,
   wgpuReplayDiagnostics = false,
   wgpuDeepReplayDiagnostics: requestedWgpuDeepReplayDiagnostics = false,
@@ -2159,6 +2165,7 @@ async function loadCore({
   else if (presentationPacing === "direct") presentationPacingMode = "direct";
   else presentationPacingMode = "smooth";
   legacyTickQueue = Boolean(requestedLegacyTickQueue);
+  if (!noSaves) await startSaveStore(moduleInstance.FS);
   const _t_coreinit = performance.now();
   api.coreInit?.();
   console.log(`[boot-phase] api.coreInit() took ${(performance.now() - _t_coreinit).toFixed(1)}ms`);
@@ -2169,6 +2176,32 @@ async function loadCore({
   }
   _bootMark("loadCore-return");
   return moduleInstance;
+}
+
+// Put in-game saves back before the core starts, then keep them up to date.
+// If the stored saves can't be read, nothing is written this session either:
+// the core would start blank, and storing that would replace the real saves.
+async function startSaveStore(fs) {
+  try {
+    const store = new SaveStore({
+      fs,
+      db: await openSaveDb(),
+      onStored: () => {
+        postStatus("Game saved in this browser");
+        self.postMessage({ type: "savesStored" });
+      },
+      onError: (message) => self.postMessage({ type: "savesError", message })
+    });
+    const restored = await store.restore();
+    console.log(`[saves] restored ${restored} files`);
+    store.start();
+    saveStore = store;
+  } catch (error) {
+    self.postMessage({
+      type: "savesError",
+      message: `Saves will not be kept this session: ${error?.message || error}`
+    });
+  }
 }
 
 // WORKERFS lookup, with a fallback that current Emscripten requires.

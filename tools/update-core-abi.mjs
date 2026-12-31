@@ -69,6 +69,7 @@ for (const requiredPath of [
   "core/upstream/dolphin_web_wiimote.h",
   "src/wii-input.js",
   "src/wiimote-hid.js",
+  "src/save-store.js",
 ]) {
   if (!contractSourceDeclarations.some((source) => source.path === requiredPath)) {
     contractSourceDeclarations.push({
