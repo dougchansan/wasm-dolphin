@@ -890,20 +890,27 @@ async function applyGameProfile(file) {
   }
 }
 
+let mountRequest = 0;
+
 async function mountFile(file) {
+  const request = ++mountRequest;
   try {
+    // Before the profile: the renderer can only be chosen on a fresh core.
+    host.releaseCore();
     await applyGameProfile(file);
+    if (request !== mountRequest) return;  // another disc was opened meanwhile
     const game = await host.mountFile(file);
+    if (!game || request !== mountRequest) return;
     // Auto-unmute on disc boot. AudioController defaults to muted because
     // the AudioContext can only be created after a user gesture; the disc
     // mount click is the user gesture, so unmute here so audio actually
     // plays. Users can still mute via the button.
-    if (audio.muted) {
-      await audio.setMuted(false);
-      setTransportGlyph(elements.muteButton,
-                        /unmut/i.test(audio.label()) ? GLYPH.sound : GLYPH.muted,
-                        audio.label(), "Mute or unmute audio");
-    }
+    // Called for every disc: each has a new core, which needs the audio
+    // connection set up again.
+    await audio.setMuted(false);
+    setTransportGlyph(elements.muteButton,
+                      /unmut/i.test(audio.label()) ? GLYPH.sound : GLYPH.muted,
+                      audio.label(), "Mute or unmute audio");
     host.setAudioMuted(audio.muted);
     syncGameInfo(game);
     updateWiiControls(game);
@@ -1262,7 +1269,7 @@ function parsePresentationResolution(info) {
     return match[1];
   }
 
-  return `${elements.screen.width}x${elements.screen.height}`;
+  return `${host.canvas.width}x${host.canvas.height}`;
 }
 
 function formatOffsetSize(offset, size) {

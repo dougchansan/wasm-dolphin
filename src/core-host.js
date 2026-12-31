@@ -319,7 +319,21 @@ export class EmulatorHost {
         }
       }
     };
-    this.adapter =
+    this.initialVideoBackend = this.videoBackend;
+    this.mountGeneration = 0;
+    const canvasWidth = canvas.width;
+    const canvasHeight = canvas.height;
+    // A canvas can be handed to a worker only once, so a new core needs a new
+    // canvas element in the same place.
+    this.replaceCanvas = () => {
+      const replacement = canvas.cloneNode(false);
+      replacement.width = canvasWidth;
+      replacement.height = canvasHeight;
+      canvas.replaceWith(replacement);
+      canvas = replacement;
+      this.canvas = replacement;
+    };
+    this.createAdapter = () =>
       this.coreKind === "upstream" && this.usesMainThreadOgl
         ? new UpstreamMainThreadAdapter({
             coreUrl: this.upstreamCoreBuild.coreUrl,
@@ -448,6 +462,7 @@ export class EmulatorHost {
             inputPhotonMarker: this.inputPhotonMarker
           })
         : new DolphinCoreAdapter({ canvas, onStatus });
+    this.adapter = this.createAdapter();
     this.mode = "demo";
     this.running = true;
     this.frame = 0;
@@ -545,16 +560,61 @@ export class EmulatorHost {
     return true;
   }
 
+  // Get ready to boot another disc. Does nothing before the first one.
+  //
+  // Booting a second disc inside a running core froze it: the old disc file was
+  // unmounted while the game was still reading it, and the new boot started
+  // before the old one had shut down. So each disc gets a new worker, core and
+  // canvas, exactly as if the page had been refreshed. As with a refresh,
+  // anything the old game kept in memory (save slot, memory card) is gone.
+  //
+  // Returns false when nothing had to be replaced.
+  releaseCore() {
+    const old = this.adapter;
+    if (!old?.dispose) {
+      if (old?.loaded && this.usesMainThreadOgl) {
+        throw new Error("This renderer can't change discs. Refresh the page, then open the new disc.");
+      }
+      return false;
+    }
+    if (!old.started) return false;
+
+    old.dispose();
+    if (this.usesAdapterCanvas) this.replaceCanvas();
+    this.adapter = this.createAdapter();
+    if (this._onWiimoteHidWrite) this.adapter.onWiimoteHidWrite = this._onWiimoteHidWrite;
+    // The previous game's profile must not decide this game's renderer.
+    this.applyVideoBackend(this.initialVideoBackend);
+    this.mode = "demo";
+    this.coreFps = 0;
+    this.gameSpeed = 0;
+    this.presentationFps = 0;
+    this.lastCoreFrameForFps = 0;
+    this.lastPresentedFrameForFps = 0;
+    this.lastCoreTicksForSpeed = 0;
+    this.causalTelemetry = null;
+    this.oglLastSeenGen = this.oglMetaView ? Atomics.load(this.oglMetaView, 0) : 0;
+    this.resetVisibleSampler();
+    this.onCoreReleased?.();
+    return true;
+  }
+
+  // Resolves to null when another disc was opened before this one finished.
   async mountFile(file) {
+    const generation = ++this.mountGeneration;
+    this.releaseCore();
     this.game = {
       name: file.name,
       size: file.size,
       mounted: true
     };
 
-    if (await this.adapterAvailable()) {
+    const available = await this.adapterAvailable();
+    if (generation !== this.mountGeneration) return null;
+    if (available) {
       try {
         const mounted = await this.adapter.mountGame(file);
+        if (generation !== this.mountGeneration) return null;
         this.mode = "dolphin";
         this.game.name = mounted.title || file.name;
         this.game.gameId = mounted.gameId;
@@ -587,6 +647,7 @@ export class EmulatorHost {
         this.onMode(this.adapterLabel);
         return this.game;
       } catch (error) {
+        if (generation !== this.mountGeneration) return null;
         this.mode = "demo";
         this.onStatus(`Dolphin adapter fallback: ${error.message}`);
       }
@@ -652,8 +713,6 @@ export class EmulatorHost {
   }
 
   wiimoteHid(op, slot, bytes) {
-    // The adapter can be rebuilt on restart; keep the write handler on it.
-    if (this.adapter && this._onWiimoteHidWrite) this.adapter.onWiimoteHidWrite = this._onWiimoteHidWrite;
     return this.adapter?.wiimoteHid?.(op, slot, bytes) ?? false;
   }
 
